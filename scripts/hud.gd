@@ -1,5 +1,12 @@
 class_name HUD extends CanvasLayer
 
+const KEYS := "WASD  move\nMouse  look\nCtrl  crouch\nE  use / pick up / climb\nG  throw\nQ  put down\nEsc  menu"
+const HOW_TO := {
+	Items.ROD: "Left mouse: hold to cast, click on \"!\", hold to reel. Right mouse: cancel",
+	Items.BUCKET: "Left mouse: bail water or douse fire",
+	Items.LANTERN: "Lights the dark. Smashes and burns if thrown",
+}
+
 var game: Game
 var tint := ColorRect.new()
 var dot := ColorRect.new()
@@ -8,6 +15,7 @@ var hands := Label.new()
 var bite := Label.new()
 var tension := ProgressBar.new()
 var info := Label.new()
+var keys := Label.new()
 var status := Label.new()
 var panel := PanelContainer.new()
 
@@ -22,13 +30,19 @@ func _ready() -> void:
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dot)
 	add_label(prompt, 0.62, 14)
-	add_label(hands, 0.93, 12)
+	add_label(hands, 0.89, 12)
 	add_label(bite, 0.38, 48)
 	bite.text = "!"
 	add_label(status, 0.25, 18)
 	info.position = Vector2(8, 6)
 	info.add_theme_font_size_override("font_size", 12)
 	add_child(info)
+	keys.text = KEYS
+	keys.modulate.a = 0.75
+	keys.add_theme_font_size_override("font_size", 11)
+	keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	keys.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 8)
+	add_child(keys)
 	tension.max_value = Fishing.LINE_LIMIT
 	tension.show_percentage = false
 	tension.anchor_left = 0.35
@@ -96,7 +110,7 @@ func _process(_delta: float) -> void:
 		return
 	prompt.text = p.prompt
 	var held := game.items.held_by(p.peer)
-	hands.text = "%s   G: throw  Q: put down" % Items.title(held) if held else ""
+	hands.text = "Holding: %s\n%s" % [Items.title(held), HOW_TO.get(held.kind, "")] if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
