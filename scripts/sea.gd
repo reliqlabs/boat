@@ -3,9 +3,14 @@ extends Node
 # [offset from prevailing (deg), wavelength (m), amplitude (m)]
 const WAVE_TABLE := [[0.0, 34.0, 0.30], [25.0, 19.0, 0.16], [-35.0, 11.0, 0.08], [60.0, 7.0, 0.04]]
 
+const WEATHER := 1.5  # how widely the wind varies
+const MAX_WAVES := 2.4
+const HARBOUR := Vector3(40.0, 130.0, 0.3)  # calm within x m of the dock, open sea beyond y m, waves cut to z
+
 var time := 0.0
 var wind_override = null  # Vector3 or null
 var waves_enabled := true
+var harbour := Vector2.INF  # centre of the starting dock, set by World
 var prevailing := 0.0  # rad, direction the air moves toward, in the XZ plane
 var waves := []  # [dir: Vector2, k: float, omega: float, amp: float, phase: float]
 
@@ -16,6 +21,15 @@ var n_gust := FastNoiseLite.new()
 
 func _physics_process(delta: float) -> void:
 	time += delta
+
+
+# Plants and water read the wind from here: direction (x, z), speed at the camera, time.
+func _process(_delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	var w := wind(camera.global_position if camera else Vector3.ZERO)
+	var speed := w.length()
+	if speed > 0.0:
+		RenderingServer.global_shader_parameter_set("wind", Vector4(w.x / speed, w.z / speed, speed, time))
 
 
 func configure(run_seed: int) -> void:
@@ -34,12 +48,13 @@ func configure(run_seed: int) -> void:
 		waves.append([Vector2.from_angle(prevailing + deg_to_rad(row[0])), k, sqrt(9.8 * k), row[2], rng.randf() * TAU])
 
 
+# Drifts between light airs and a near gale over a few minutes, mostly force 2 to 6.
 func base_speed() -> float:
-	return 5.5 + 3.0 * n_speed.get_noise_1d(time)
+	return 5.5 * exp(WEATHER * n_speed.get_noise_1d(time))
 
 
 func wave_scale() -> float:
-	return clampf(base_speed() / 6.0, 0.3, 1.4) if waves_enabled else 0.0
+	return clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES) if waves_enabled else 0.0
 
 
 func height(x: float, z: float) -> float:
@@ -49,7 +64,12 @@ func height(x: float, z: float) -> float:
 	var sum := 0.0
 	for w in waves:
 		sum += w[3] * sin(w[1] * w[0].dot(at) - w[2] * time + w[4])
-	return wave_scale() * sum
+	return wave_scale() * shelter(at) * sum
+
+
+# The island and its dock keep the worst of the waves out.
+func shelter(at: Vector2) -> float:
+	return lerpf(HARBOUR.z, 1.0, smoothstep(HARBOUR.x, HARBOUR.y, at.distance_to(harbour)))
 
 
 func wind(p: Vector3) -> Vector3:

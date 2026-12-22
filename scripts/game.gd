@@ -33,6 +33,7 @@ func _ready() -> void:
 	add_child(Sync.make("SyncSea", 0.5, ["sea_time"]))
 	add_named(Water.new(), "Water")
 	add_named(DayCycle.new(), "DayCycle")
+	add_named(Leaves.new(), "Leaves")
 	var smoke := OS.get_cmdline_user_args().has("--smoke")
 	set_process(smoke)
 

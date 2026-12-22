@@ -57,9 +57,9 @@ func test_sea() -> void:
 		Sea.time = t
 		var h: float = Sea.height(10, 20)
 		check(h == Sea.height(10, 20), "height is deterministic")
-		check(absf(h) <= 0.82, "height %f in range" % h)
+		check(absf(h) <= 0.58 * Sea.MAX_WAVES, "height %f in range" % h)
 		var speed: float = Sea.wind(Vector3.ZERO).length()
-		check(speed >= 1.0 and speed <= 12.5, "wind speed %f in range" % speed)
+		check(speed >= 0.5 and speed <= 25.0, "wind speed %f in range" % speed)
 
 
 func test_world() -> void:
@@ -79,6 +79,7 @@ func test_world() -> void:
 	check(a.ground_height(mid.x, mid.y) >= 1.0, "pier is walkable")
 	check(a.ground_height(99999, 99999) == -100.0, "no ground in open sea")
 	var dock := a.dock_point(20.0, 0.0)
+	check(Sea.shelter(Vector2(dock.x, dock.z)) < 0.35 and Sea.shelter(Vector2(dock.x, dock.z) + Vector2(500, 0)) == 1.0, "the dock is sheltered, the open sea is not")
 	check(a.ground_height(dock.x, dock.z) == dock.y, "the starting dock is walkable where players spawn")
 	for berth: Array in Fleet.BERTHS:
 		var spec: Dictionary = Fleet.KINDS[berth[0]]

@@ -154,7 +154,9 @@ func _process(_delta: float) -> void:
 	boom.rotation.y = luff(boat.boom)
 	jib.rotation.y = luff(boat.jib_angle)
 	rudder.rotation.y = boat.rudder
-	vane.rotation.y = boat.aw_angle
+	# The pennant hangs in a calm and flies straight out from force 3.
+	var breeze: float = Sea.wind(boat.global_position).length()
+	vane.rotation = Vector3(deg_to_rad(80.0) * (1.0 - smoothstep(0.5, 5.0, breeze)), boat.aw_angle, 0.0)
 	board.position.y = (-0.7 + 0.8 * (1.0 - boat.board)) * boat.size
 	bilge.visible = boat.bilge > 1.0
 	bilge.position.y = lerpf(boat.deck.floor_y, boat.deck.gunwale_y, boat.bilge / boat.hydro.max_bilge)
@@ -170,6 +172,8 @@ func burn() -> void:
 	if boat.fire == 0.0:
 		return
 	var deck := boat.deck
+	var wind: Vector3 = Sea.wind(boat.global_position)
+	flames.gravity = Vector3(0, 1.5, 0) + wind * 0.4
 	flames.position = boat.fire_at.lerp(Vector3(0, deck.floor_y, 0), boat.fire)
 	flames.emission_box_extents = Vector3(deck.half_width * 0.8, 0.05, deck.half_length * 0.85) * lerpf(0.1, 1.0, boat.fire)
 	flames.scale_amount_min = 0.5 + boat.fire * boat.size

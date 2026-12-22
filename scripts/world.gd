@@ -47,8 +47,11 @@ func generate(run_seed: int) -> void:
 		isl.pier_start = isl.pos + isl.out * 0.85 * shore
 		isl.pier_end = isl.pos + isl.out * (shore + (DOCK_REACH if i == 0 else PIER_REACH))
 		islands.append(isl)
+		if i == 0:
+			Sea.harbour = isl.pos + isl.out * (shore + DOCK_REACH / 2.0)
 		build_land(isl)
 		build_pier(isl)
+		Flora.plant(self, isl, run_seed + 100 + i)
 
 
 func place_centres(rng: RandomNumberGenerator) -> Array[Vector2]:
@@ -152,6 +155,11 @@ func ground_height(x: float, z: float) -> float:
 			h = h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
 		return maxf(h, ground)
 	return ground
+
+
+# Within a short walk of dry ground.
+func near_land(x: float, z: float) -> bool:
+	return islands.any(func(isl: Dictionary) -> bool: return Vector2(x, z).distance_to(isl.pos) < isl.r * 1.25)
 
 
 func on_pier(isl: Dictionary, p: Vector2) -> bool:
