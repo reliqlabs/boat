@@ -1,0 +1,59 @@
+extends Node
+
+var failures := 0
+
+
+func check(ok: bool, msg: String) -> void:
+	if not ok:
+		failures += 1
+		print("FAIL ", msg)
+
+
+func _ready() -> void:
+	test_rig()
+	test_deck()
+	test_sea()
+	print("test_units: %d failures" % failures)
+	get_tree().quit(1 if failures > 0 else 0)
+
+
+func test_rig() -> void:
+	var f := Rig.plate_force(Vector3(6, 0, 0), deg_to_rad(45), 6.0, 1.225, Rig.SAIL)
+	check(f.z < 0.0 and f.x > 0.0, "beam wind drives forward and to leeward, got %s" % f)
+	f = Rig.plate_force(Vector3(0, 0, 3), deg_to_rad(20), 0.1, 1000.0, Rig.FOIL)
+	check(f.x < 0.0, "rudder angled to starboard pushes the stern to port, got %s" % f)
+	var flow := Vector3(6, 0, 0)
+	var flag := Rig.flag_angle(flow)
+	var luffing := Rig.plate_force(flow, flag, 6.0, 1.225, Rig.SAIL).length()
+	var full := Rig.plate_force(flow, flag - deg_to_rad(20), 6.0, 1.225, Rig.SAIL).length()
+	check(luffing < 0.1 * full, "luffing sail %f against full sail %f" % [luffing, full])
+
+
+func test_deck() -> void:
+	check(Deck.contains(0, 0), "deck centre is aboard")
+	check(not Deck.contains(0.8, 0), "past the gunwale is overboard")
+	check(not Deck.contains(0, -2.0), "past the bow is overboard")
+	check(slide_distance(30.0) > 0.5, "things slide at 30 degrees")
+	check(slide_distance(10.0) == 0.0, "things stay put at 10 degrees")
+
+
+func slide_distance(heel_deg: float) -> float:
+	var b := Basis(Vector3.BACK, deg_to_rad(heel_deg))
+	var p := Vector2.ZERO
+	var v := Vector2.ZERO
+	for i in 120:
+		var res := Deck.slide_step(p, v, b, 1.0 / 60.0)
+		p = res[0]
+		v = res[1]
+	return p.length()
+
+
+func test_sea() -> void:
+	Sea.configure(7)
+	for t in [0.0, 100.0, 1000.0]:
+		Sea.time = t
+		var h: float = Sea.height(10, 20)
+		check(h == Sea.height(10, 20), "height is deterministic")
+		check(absf(h) <= 0.82, "height %f in range" % h)
+		var speed: float = Sea.wind(Vector3.ZERO).length()
+		check(speed >= 1.0 and speed <= 12.5, "wind speed %f in range" % speed)
