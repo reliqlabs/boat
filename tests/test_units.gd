@@ -16,6 +16,7 @@ func _ready() -> void:
 	test_world()
 	test_day()
 	test_no_free_jump_from_a_post()
+	test_the_dock_burns()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -125,5 +126,52 @@ func test_no_free_jump_from_a_post() -> void:
 		player.tick_aboard(1.0 / 60.0)
 		top = maxf(top, player.pos.y - boat.deck.floor_y)
 	check(top < 0.01, "letting go does not jump, rose %.2f m" % top)
+	for node in get_children():
+		node.free()
+
+
+func test_the_dock_burns() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var berth: Array = Fleet.BERTHS[0]
+	var boat := Boat.new(berth[0])
+	add_child(boat)
+	boat.reset(world.berth(berth[1], berth[2], boat.spec.beam))
+	var items := Items.new()
+	add_child(items)
+	var fire := PierFire.new()
+	add_child(fire)
+	fire.reset()
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	var at := world.dock_point(berth[2], 0.0)
+	var burn := func(seconds: float) -> void:
+		for i in int(seconds * 60.0):
+			fire.step(1.0 / 60.0)
+
+	items.spawn(Items.LANTERN, 2.0, -1, at + Vector3.UP)
+	items.move(1, 0, -1, at + Vector3.UP, Vector3.DOWN * 5.0)
+	for i in 30:
+		items._physics_process(1.0 / 60.0)
+	check(items.all.is_empty() and fire.lit, "a lantern smashed on the dock sets it alight")
+	items.spawn(Items.BUCKET, 1.5, -1, at)
+	items.move(2, 1, -1, at)
+	player.pos = at
+	fire.douse()
+	check(fire.fires[world.section_at(at)] == 0.0, "a bucket puts out a young fire")
+
+	items.move(2, 0, -1, at)
+	fire.light_at(at)
+	burn.call(20.0)
+	check(boat.moored and world.ground_height(at.x, at.z) == at.y, "the dock holds for a while")
+	check(boat.fire > 0.0, "the fire leaps to the boat alongside")
+	burn.call(100.0)
+	check(world.ground_height(at.x, at.z) < 0.0, "a burnt dock carries nobody")
+	check(not boat.moored and not world.nearest_tie(boat.global_position, 4.0).is_finite(), "nothing is left to tie up to")
+	check(items.all[2].vel != Vector3.ZERO, "what lay on the dock falls in")
+	var beach := world.landing()
+	check(beach.y > 0.0 and beach.y == world.ground_height(beach.x, beach.z), "players then start on the beach, at %.2f m" % beach.y)
 	for node in get_children():
 		node.free()

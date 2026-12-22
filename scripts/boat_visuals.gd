@@ -22,8 +22,7 @@ var rudder := Node3D.new()
 var vane := Node3D.new()
 var board: MeshInstance3D
 var bilge: MeshInstance3D
-var flames := CPUParticles3D.new()
-var glow := OmniLight3D.new()
+var flames := Flames.new(90, 90, 16.0)
 var paints: Array[StandardMaterial3D] = []
 
 
@@ -65,7 +64,7 @@ func _ready() -> void:
 	var pool := Blocks.new(from_seed + 3)
 	lanes(pool, deck, 0.0, [Color(0.10, 0.30, 0.42), Color(0.12, 0.34, 0.46)], 0.92)
 	bilge = pool.build(self)
-	build_flames()
+	add_child(flames)
 	for node in find_children("*", "MeshInstance3D", true, false):
 		if node != bilge:
 			paints.append(node.material_override)
@@ -151,33 +150,6 @@ func patchwork(b: Blocks, foot: float, high: float, head_z: float) -> void:
 			z += wide
 
 
-func build_flames() -> void:
-	var tongue := Greybox.box(Vector3.ONE * 0.16)
-	var paint := Greybox.material(Color.WHITE)
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.vertex_color_use_as_albedo = true
-	paint.vertex_color_is_srgb = true
-	tongue.material = paint
-	var ramp := Gradient.new()
-	ramp.offsets = [0.0, 0.35, 0.6, 1.0]
-	ramp.colors = [Color(1.0, 0.85, 0.35), Color(1.0, 0.40, 0.08), Color(0.25, 0.10, 0.08), Color(0.10, 0.10, 0.10)]
-	flames.mesh = tongue
-	flames.color_ramp = ramp
-	flames.amount = 90
-	flames.lifetime = 1.6
-	flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	flames.direction = Vector3.UP
-	flames.spread = 12.0
-	flames.gravity = Vector3(0, 1.5, 0)
-	flames.initial_velocity_min = 0.6
-	flames.initial_velocity_max = 1.6
-	flames.emitting = false
-	add_child(flames)
-	glow.light_color = Color(1.0, 0.45, 0.12)
-	glow.omni_range = 16.0
-	add_child(glow)
-
-
 # A sail that carries no wind shakes. With the pennant, that is how the crew reads the wind.
 func luff(angle: float) -> float:
 	if absf(angle_difference(angle, boat.aw_angle)) < deg_to_rad(3.0):
@@ -205,16 +177,6 @@ func _process(_delta: float) -> void:
 
 # The flames start where the lantern broke and spread to the whole hull.
 func burn() -> void:
-	flames.emitting = boat.fire > 0.0
-	glow.visible = boat.fire > 0.0
-	if boat.fire == 0.0:
-		return
 	var deck := boat.deck
-	var wind: Vector3 = Sea.wind(boat.global_position)
-	flames.gravity = Vector3(0, 1.5, 0) + wind * 0.4
 	flames.position = boat.fire_at.lerp(Vector3(0, deck.floor_y, 0), boat.fire)
-	flames.emission_box_extents = Vector3(deck.half_width * 0.8, 0.05, deck.half_length * 0.85) * lerpf(0.1, 1.0, boat.fire)
-	flames.scale_amount_min = 0.5 + boat.fire * boat.size
-	flames.scale_amount_max = 1.0 + boat.fire * boat.size * 2.0
-	glow.position = flames.position + Vector3.UP
-	glow.light_energy = (1.0 + 5.0 * boat.fire) * (0.85 + 0.15 * sin(Sea.time * 23.0) * sin(Sea.time * 9.0))
+	flames.burn(boat.fire, Vector3(deck.half_width * 0.8, 0.05, deck.half_length * 0.85), boat.size)

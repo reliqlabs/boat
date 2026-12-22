@@ -36,6 +36,9 @@ func play() -> String:
 	items = Items.new()
 	add_child(items)
 	items.stock()
+	var pier_fire := PierFire.new()
+	add_child(pier_fire)
+	pier_fire.reset()
 	player = Player.new()
 	player.name = "1"
 	add_child(player)
@@ -64,6 +67,7 @@ func script_events(tick: int) -> void:
 		Boat.fleet[1].cast_off()
 		Boat.fleet[5].cast_off()
 		Boat.fleet[4].ignite(Vector3.ZERO)
+		PierFire.instance.light_at(world.dock_point(12.0, 0.0))
 	if tick == 600:
 		for id: int in items.all.keys():
 			if items.all[id].boat == -1:
@@ -71,7 +75,7 @@ func script_events(tick: int) -> void:
 
 
 func snapshot() -> Array:
-	var state := [Sea.time, player.state, player.pos, player.yaw, player.vy]
+	var state := [Sea.time, player.state, player.pos, player.yaw, player.vy, PierFire.instance.packed]
 	for b in Boat.fleet:
 		state.append_array([b.global_transform, b.linear_velocity, b.angular_velocity, b.bilge, b.burnt, b.rudder, b.angles])
 	for id: int in items.all:

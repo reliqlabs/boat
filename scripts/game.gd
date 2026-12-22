@@ -7,6 +7,7 @@ var run_id := 0
 var world := World.new()
 var boats: Array[Boat] = []
 var items := Items.new()
+var pier_fire := PierFire.new()
 var players := Node3D.new()
 var spawner := MultiplayerSpawner.new()
 var smoke_t := 0.0
@@ -26,6 +27,7 @@ func _ready() -> void:
 		boats.append(Boat.new(Fleet.BERTHS[i][0]))
 		add_named(boats[i], "Boat%d" % i)
 	add_named(items, "Items")
+	add_named(pier_fire, "PierFire")
 	add_named(players, "Players")
 	spawner.spawn_path = ^"../Players"
 	spawner.spawn_function = _spawn_player
@@ -112,6 +114,8 @@ func hello() -> void:
 		return
 	start_run.rpc_id(id, run_seed, run_id)
 	items.send_all(id)
+	if pier_fire.lit:
+		pier_fire.catch_up.rpc_id(id, pier_fire.packed)
 	spawner.spawn(id)
 
 
@@ -123,6 +127,7 @@ func start_run(new_seed: int, id: int) -> void:
 	seed(hash([run_seed, multiplayer.get_unique_id()]))
 	Sea.configure(run_seed)
 	world.generate(run_seed)
+	pier_fire.reset()
 	if multiplayer.is_server():
 		Sea.time = 0.0
 		for i in boats.size():

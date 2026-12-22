@@ -124,7 +124,7 @@ func build_body() -> MeshInstance3D:
 func respawn() -> void:
 	fishing.stop()
 	state = WORLD
-	pos = World.instance.dock_point(randf_range(3.0, 20.0), randf_range(-0.7, 0.7))
+	pos = World.instance.landing()
 	var out: Vector2 = World.instance.islands[0].out
 	yaw = atan2(-out.x, -out.y)
 	slide_vel = Vector2.ZERO
@@ -358,9 +358,15 @@ func use_item(dt: float) -> void:
 		fishing.tick(dt)
 	elif fishing.state != Fishing.IDLE:
 		fishing.stop()
-	if kind == Items.BUCKET and bail_t == 0.0 and clicking():
-		bail_t = BAIL_COOLDOWN
+	if throws_water():
 		boat.bail.rpc_id(1)
+
+
+func throws_water() -> bool:
+	if bail_t > 0.0 or not clicking() or Items.instance.held_kind(peer) != Items.BUCKET:
+		return false
+	bail_t = BAIL_COOLDOWN
+	return true
 
 
 func tick_aboard(dt: float) -> void:
@@ -465,6 +471,8 @@ func tick_world(dt: float) -> void:
 	if not in_water:
 		sink_t = 0.0
 		pick_target()
+		if throws_water():
+			PierFire.instance.douse.rpc_id(1)
 		var fall := -vy
 		if not jumped:
 			board_at(pos)

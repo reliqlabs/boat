@@ -10,6 +10,7 @@ const PIER_REACH := 16.0  # m beyond the shoreline
 const DOCK_REACH := 35.0  # the starting dock is longer, for the fleet
 const PIER_TOP := 1.0
 const PIER_BOTTOM := -3.0
+const SECTION := 2.0  # m of pier that burns and falls as one
 const BLOCK := 2.0  # m, of land
 const STEP := 0.25  # m, blocks stand at multiples of this
 const LAND_REACH := 1.35  # radii out to which the land is blocks; beyond, only the sea bed is left
@@ -21,9 +22,12 @@ const TIMBER := [Color(0.42, 0.31, 0.21), Color(0.47, 0.36, 0.25), Color(0.38, 0
 static var instance: World
 
 # Sorted by distance from the origin; the first has the starting dock. Keys: pos (x, z), r, h, noise,
-# out (pier direction), shore (radius there), pier_start, pier_end, cell and grid (the coarse sea bed),
-# across and tops (the land blocks).
+# out (pier direction), shore (radius there), pier_start, pier_end, pier (its body), first (index of its
+# first section), standing (1 or 0 per section), cell and grid (the coarse sea bed), across and tops (the
+# land blocks).
 var islands := []
+# Every pier cut into lengths, from the land outwards. Keys: isl (index), centre (on top), planks.
+var sections := []
 
 
 func _enter_tree() -> void:
@@ -34,6 +38,7 @@ func generate(run_seed: int) -> void:
 	for c in get_children():
 		c.free()
 	islands.clear()
+	sections.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = run_seed
 	var centres := place_centres(rng)
@@ -149,31 +154,84 @@ func stack_blocks(isl: Dictionary) -> void:
 	add_child(node)
 
 
+func pier_length(isl: Dictionary) -> float:
+	return isl.pier_start.distance_to(isl.pier_end)
+
+
 func build_pier(isl: Dictionary) -> void:
-	var size := Vector3(isl.pier_start.distance_to(isl.pier_end), PIER_TOP - PIER_BOTTOM, PIER_WIDTH)
+	var long := pier_length(isl)
 	var mid: Vector2 = (isl.pier_start + isl.pier_end) / 2.0
-	var box := BoxShape3D.new()
-	box.size = size
-	var shape := CollisionShape3D.new()
-	shape.shape = box
 	var body := StaticBody3D.new()
 	body.position = Vector3(mid.x, (PIER_TOP + PIER_BOTTOM) / 2.0, mid.y)
 	body.rotation.y = -isl.out.angle()
-	body.add_child(shape)
+	isl.pier = body
+	isl.first = sections.size()
+	isl.standing = PackedByteArray()
+	isl.standing.resize(ceili(long / SECTION))
+	isl.standing.fill(1)
+	fence(isl)
 	add_child(body)
-	# Planks across, a beam under each edge, and posts to tie up to.
-	var b := Blocks.new(isl.noise.seed)
+	# Planks across and a beam under each edge, on posts that outlast them.
 	var top := PIER_TOP - body.position.y
-	var x := -size.x / 2.0
-	while x < size.x / 2.0:
-		var wide := b.rng.randf_range(0.26, 0.42)
-		b.lay(Vector3(wide * 0.94, 0.08, PIER_WIDTH + b.rng.randf_range(-0.05, 0.22)), Vector3(x + wide / 2.0, top - 0.05, 0), b.pick(TIMBER))
-		x += wide
+	for n: int in isl.standing.size():
+		var b := Blocks.new(isl.noise.seed + n)
+		var x := n * SECTION - long / 2.0
+		var end := minf(x + SECTION, long / 2.0)
+		for side in [-1.0, 1.0]:
+			b.lay(Vector3(end - x, 0.22, 0.2), Vector3((x + end) / 2.0, top - 0.22, side * (PIER_WIDTH / 2.0 - 0.25)), TIMBER[2], Basis.IDENTITY, 0.0)
+		var along: Vector2 = isl.pier_start + isl.out * ((x + end + long) / 2.0)
+		while x < end - 0.01:
+			var wide := b.rng.randf_range(0.26, 0.42)
+			if end - x - wide < 0.2:
+				wide = end - x
+			b.lay(Vector3(wide * 0.94, 0.08, PIER_WIDTH + b.rng.randf_range(-0.05, 0.22)), Vector3(x + wide / 2.0, top - 0.05, 0), b.pick(TIMBER))
+			x += wide
+		sections.append({isl = islands.size() - 1, centre = Vector3(along.x, PIER_TOP, along.y), planks = b.build(body)})
+	var posts := Blocks.new(isl.noise.seed)
 	for side in [-1.0, 1.0]:
-		b.lay(Vector3(size.x, 0.22, 0.2), Vector3(0, top - 0.22, side * (PIER_WIDTH / 2.0 - 0.25)), TIMBER[2], Basis.IDENTITY, 0.0)
-		for i in range(1, int(size.x / 5.0) + 1):
-			b.lay(Vector3(0.24, size.y + 0.4, 0.24), Vector3(size.x / 2.0 - (i * 5.0 - 4.5), 0.2, side * (PIER_WIDTH / 2.0 - 0.12)), TIMBER[2])
-	b.build(body)
+		for i in range(1, int(long / 5.0) + 1):
+			posts.lay(Vector3(0.24, PIER_TOP - PIER_BOTTOM + 0.4, 0.24), Vector3(long / 2.0 - (i * 5.0 - 4.5), 0.2, side * (PIER_WIDTH / 2.0 - 0.12)), TIMBER[2])
+	posts.build(body)
+
+
+# One solid box for each unbroken run of pier, so hulls find no seams to catch on.
+func fence(isl: Dictionary) -> void:
+	for c in isl.pier.get_children():
+		if c is CollisionShape3D:
+			c.free()
+	var long := pier_length(isl)
+	var n := 0
+	while n < isl.standing.size():
+		var from := n * SECTION
+		while n < isl.standing.size() and isl.standing[n]:
+			n += 1
+		var end := minf(n * SECTION, long)
+		if end > from:
+			var box := BoxShape3D.new()
+			box.size = Vector3(end - from, PIER_TOP - PIER_BOTTOM, PIER_WIDTH)
+			var shape := CollisionShape3D.new()
+			shape.shape = box
+			shape.position.x = (from + end - long) / 2.0
+			isl.pier.add_child(shape)
+		n += 1
+
+
+func collapse(section: int) -> void:
+	var isl: Dictionary = islands[sections[section].isl]
+	if isl.standing[section - isl.first]:
+		isl.standing[section - isl.first] = 0
+		sections[section].planks.visible = false
+		fence(isl)
+
+
+# The section of pier over or under a point, fallen or not. -1 if there is none.
+func section_at(p: Vector3) -> int:
+	for isl in islands:
+		var rel := Vector2(p.x, p.z) - (isl.pier_start as Vector2)
+		var along := rel.dot(isl.out)
+		if along >= 0.0 and along <= pier_length(isl) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0 + 0.1:
+			return isl.first + mini(int(along / SECTION), isl.standing.size() - 1)
+	return -1
 
 
 # The top of the land block, plank or sea bed at a point.
@@ -211,24 +269,39 @@ func near_land(x: float, z: float) -> bool:
 func on_pier(isl: Dictionary, p: Vector2) -> bool:
 	var rel: Vector2 = p - isl.pier_start
 	var along := rel.dot(isl.out)
-	return along >= 0.0 and along <= isl.pier_start.distance_to(isl.pier_end) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0
+	return along >= 0.0 and along <= pier_length(isl) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0 and isl.standing[mini(int(along / SECTION), isl.standing.size() - 1)]
 
 
-# Closest point on any pier's edge to tie a line to. Vector3.INF if none is in range.
+# Closest point on any standing pier's edge to tie a line to. Vector3.INF if none is in range.
 func nearest_tie(p: Vector3, max_dist: float) -> Vector3:
 	var found := Vector3.INF
 	for isl in islands:
 		var rel := Vector2(p.x, p.z) - (isl.pier_start as Vector2)
+		var long := pier_length(isl)
+		if rel.length() > long + max_dist:
+			continue
 		var side := Vector2(-isl.out.y, isl.out.x)
-		var along := clampf(rel.dot(isl.out), 0.0, isl.pier_start.distance_to(isl.pier_end))
 		var across := clampf(rel.dot(side), -PIER_WIDTH / 2.0, PIER_WIDTH / 2.0)
-		var at: Vector2 = isl.pier_start + isl.out * along + side * across
-		var tie := Vector3(at.x, PIER_TOP, at.y)
-		var d := p.distance_to(tie)
-		if d <= max_dist:
-			max_dist = d
-			found = tie
+		for n: int in isl.standing.size():
+			if not isl.standing[n]:
+				continue
+			var along := clampf(rel.dot(isl.out), n * SECTION, minf((n + 1) * SECTION, long))
+			var at: Vector2 = isl.pier_start + isl.out * along + side * across
+			var tie := Vector3(at.x, PIER_TOP, at.y)
+			var d := p.distance_to(tie)
+			if d <= max_dist:
+				max_dist = d
+				found = tie
 	return found
+
+
+# Where players start: on the starting dock, or on the beach where that has burnt.
+func landing() -> Vector3:
+	var at := dock_point(randf_range(3.0, 20.0), randf_range(-0.7, 0.7))
+	if not on_pier(islands[0], Vector2(at.x, at.z)):
+		at = dock_point(-4.0, randf_range(-3.0, 3.0))
+	at.y = ground_height(at.x, at.z)
+	return at
 
 
 # A point on the starting dock: metres out from the shoreline, and across from its centre line.

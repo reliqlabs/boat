@@ -257,6 +257,8 @@ func fly(id: int, it: Dictionary, dt: float) -> void:
 		return
 	# Gone for good: into the sea, or a lantern smashed on the ground.
 	if it.pos.y > ground or (it.kind == LANTERN and it.vel.length() > SMASH_SPEED):
+		if it.pos.y <= ground and ground == World.PIER_TOP:
+			PierFire.instance.light_at(it.pos)
 		remove.rpc(id)
 	else:
 		move(id, 0, -1, Vector3(it.pos.x, ground, it.pos.z))
