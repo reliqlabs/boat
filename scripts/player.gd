@@ -52,6 +52,7 @@ var fishing := Fishing.new(self)
 var body: MeshInstance3D
 var capsule := CapsuleMesh.new()
 var label := Label3D.new()
+var float_mesh: MeshInstance3D  # the bobber
 var camera: Camera3D
 var shown_pos := Vector3.ZERO
 var shown_state := -1
@@ -76,6 +77,8 @@ func _ready() -> void:
 	body = Greybox.add(self, capsule, Color.from_hsv(fmod(name.to_int() * 0.618034, 1.0), 0.6, 0.8))
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
+	float_mesh = Greybox.add(self, Greybox.sphere(0.12), Color(0.9, 0.2, 0.1))
+	float_mesh.top_level = true
 	if not is_multiplayer_authority():
 		return
 	mine = self
@@ -125,6 +128,9 @@ func _process(delta: float) -> void:
 	shown_state = state
 	var feet := Boat.instance.to_global(shown_pos) if is_on_boat() else shown_pos
 	global_transform = Transform3D(Basis(Vector3.UP, heading()), feet)
+	float_mesh.visible = bobber.is_finite()
+	if float_mesh.visible:
+		float_mesh.global_position = bobber
 	if camera:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch

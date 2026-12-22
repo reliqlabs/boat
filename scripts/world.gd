@@ -100,7 +100,9 @@ func build_land(isl: Dictionary) -> void:
 	var body := StaticBody3D.new()
 	body.position = Vector3(corner.x, 0, corner.y)
 	body.add_child(shape)
-	Greybox.add(body, mesh, Color.WHITE).material_override.vertex_color_use_as_albedo = true
+	var paint: StandardMaterial3D = Greybox.add(body, mesh, Color.WHITE).material_override
+	paint.vertex_color_use_as_albedo = true
+	paint.vertex_color_is_srgb = true
 	add_child(body)
 
 

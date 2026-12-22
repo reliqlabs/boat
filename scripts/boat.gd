@@ -79,6 +79,9 @@ func _init() -> void:
 	linear_damp = 0.0
 	angular_damp_mode = DAMP_MODE_REPLACE
 	angular_damp = 0.0
+	var visuals := BoatVisuals.new()
+	visuals.name = "Visuals"
+	add_child(visuals)
 	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "sea_time", "rudder", "main_trim", "boom", "jib_trim", "jib_angle", "bilge", "aw_angle"]))
 	add_child(Sync.make("SyncSlow", 0.2, ["jib_side", "board", "moored", "bollard", "stations", "fish", "best", "sunk"]))
 
@@ -108,12 +111,13 @@ func _process(delta: float) -> void:
 func reset(at: Transform3D, tie_to: Vector3) -> void:
 	freeze = false
 	global_transform = at
+	# Reach the physics server now; from an input event it would first overwrite this with the old position.
+	force_update_transform()
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	rudder = 0.0
 	main_trim = deg_to_rad(40.0)
-	# Start where the wind holds it, so it does not sweep the crew overboard on the first tick.
-	boom = clampf(Rig.flag_angle(at.basis.inverse() * Sea.wind(at.origin)), -main_trim, main_trim)
+	boom = 0.0
 	jib_side = 0
 	jib_trim = JIB_MAX
 	jib_angle = 0.0
@@ -395,16 +399,18 @@ func sail(pivot: Vector3, ce_height: float, ce_dist: float, angle: float, area: 
 
 
 func step_sails(dt: float) -> void:
-	var flow := sail(Vector3(0, 0, -0.7), 2.3, 0.85, boom, 6.0)
+	# Sails are down while moored, or the boat sails around its own bollard and capsizes.
+	var hoisted := 0.0 if moored else 1.0
+	var flow := sail(Vector3(0, 0, -0.7), 2.3, 0.85, boom, 6.0 * hoisted)
 	aw_angle = Rig.flag_angle(flow)
 	var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
 	var prev_boom := boom
 	var push := absf(aw_angle) * signf(boom) if absf(aw_angle) > BY_THE_LEE and boom != 0.0 else aw_angle
-	boom = move_toward(boom, clampf(push, -main_trim, main_trim), swing)
+	boom = move_toward(boom, clampf(push, -main_trim, main_trim) * hoisted, swing)
 	if absf(boom - prev_boom) / dt > deg_to_rad(120):
 		knock_crew(prev_boom)
 
-	flow = sail(Vector3(0, 0, -1.85), 1.7, 0.6, jib_angle, 2.0)
+	flow = sail(Vector3(0, 0, -1.85), 1.7, 0.6, jib_angle, 2.0 * hoisted)
 	swing = SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
 	var target := Rig.flag_angle(flow)
 	if jib_side > 0:

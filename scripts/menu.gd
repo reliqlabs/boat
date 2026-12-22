@@ -5,9 +5,9 @@ var error_label := Label.new()
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	set_anchors_preset(PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	var centre := CenterContainer.new()
-	centre.set_anchors_preset(PRESET_FULL_RECT)
+	centre.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(centre)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 260

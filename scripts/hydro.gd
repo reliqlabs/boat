@@ -3,7 +3,7 @@ class_name Hydro
 const STATIONS := 9
 const STRIPS := [-5.0 / 6.0, -0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5, 5.0 / 6.0]
 const MAX_INFLOW := 150.0  # kg/s
-const MAX_BILGE := 1650.0  # kg; an empty swamped hull still floats, one person more sinks it
+const MAX_BILGE := 1850.0  # kg; more than the hull can float, so a swamped boat goes down
 
 static var _dz := 2.0 * Deck.HALF_LENGTH / STATIONS
 static var _columns := _build_columns()  # [bottom: Vector3, height, area]

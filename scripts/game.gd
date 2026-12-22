@@ -19,11 +19,14 @@ func _ready() -> void:
 	spawner.spawn_path = ^"../Players"
 	spawner.spawn_function = _spawn_player
 	add_named(spawner, "Spawner")
+	add_named(Water.new(), "Water")
+	build_sky()
 	var smoke := OS.get_cmdline_user_args().has("--smoke")
 	set_process(smoke)
 
 	if not Net.open():
 		return
+	add_named(HUD.new(), "HUD")
 	if multiplayer.is_server():
 		multiplayer.peer_disconnected.connect(_on_peer_left)
 		start_run(randi(), 1)
@@ -38,6 +41,23 @@ func _ready() -> void:
 func add_named(node: Node, node_name: String) -> void:
 	node.name = node_name
 	add_child(node)
+
+
+func build_sky() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.55, 0.62, 0.68)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.6, 0.65, 0.7)
+	env.fog_enabled = true
+	env.fog_light_color = env.background_color
+	env.fog_density = 0.0018
+	var sky := WorldEnvironment.new()
+	sky.environment = env
+	add_child(sky)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	add_child(sun)
 
 
 # Only runs with --smoke.
@@ -98,6 +118,8 @@ func start_run(new_seed: int, id: int) -> void:
 	if multiplayer.is_server():
 		Sea.time = 0.0
 		boat.reset(world.start_transform(), world.islands[0].bollard)
+	# Clients would otherwise be thrown off the new boat until the next sync clears this.
+	boat.sunk = false
 	if Player.mine:
 		Player.mine.respawn_aboard()
 
