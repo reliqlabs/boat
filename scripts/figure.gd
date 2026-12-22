@@ -6,6 +6,7 @@ class_name Figure extends Node3D
 const TALL := 1.95  # m, to the top of the head
 const BOOT := 0.09
 const HEAD := 0.42  # a slab: tall, narrow and flat
+const NOD := 0.24  # rad the head leans the way it looks; with no face, that is what shows it
 const FACE := [Color(0.90, 0.80, 0.70), Color(0.76, 0.62, 0.52), Color(0.52, 0.40, 0.33), Color(0.84, 0.71, 0.60)]
 
 var leg: float
@@ -114,7 +115,7 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 	hips.position.y = BOOT + leg - sink - 0.09 * go * absf(sin(stride)) + 0.01 * sin(clock * 1.7)
 
 	torso.rotation = Vector3(-0.16 * go - sink * 0.5, 0, sin(stride) * 0.08 * go)
-	head.rotation = Vector3(p.pitch * 0.7 - torso.rotation.x, 0, 0.06 * sin(clock * 0.6))
+	head.rotation = Vector3(p.pitch * 0.7 - NOD - torso.rotation.x, 0, 0.06 * sin(clock * 0.6))
 	var fold := acos(1.0 - minf(sink / leg, 0.95))
 	for i in 2:
 		var side := i * 2.0 - 1.0
