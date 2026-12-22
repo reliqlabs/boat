@@ -5,6 +5,7 @@ render_mode world_vertex_coords, cull_disabled;
 // Trunks and blades bend with height. Leaf blocks move whole: UV.x is how much
 // they rustle, UV.y their height and UV2 their place, so every corner of a block gets the same push.
 uniform bool grass = false;
+uniform bool submerged = false; // moved by the swell, not the wind
 uniform float height = 5.0; // m, of the unscaled plant
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
@@ -20,7 +21,10 @@ void vertex() {
 	vec3 across = vec3(-wind.y, 0.0, wind.x);
 	float flex = reach * reach * height;
 	vec3 push;
-	if (grass) {
+	if (submerged) {
+		float curl = reach * 2.4;
+		push = vec3(sin(t * 0.8 + phase - curl), 0.0, cos(t * 0.6 + phase * 1.3 - curl)) * pow(reach, 1.4) * height * 0.2;
+	} else if (grass) {
 		// Stirs in a light breeze, lies over in a strong one, with gusts running through it.
 		float lean = smoothstep(1.0, 14.0, speed) * 1.1;
 		float run = sin(dot(root.xz, wind.xy) * 0.5 - t * 3.5) * smoothstep(1.5, 8.0, speed) * 0.35;

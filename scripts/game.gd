@@ -34,6 +34,7 @@ func _ready() -> void:
 	add_named(Water.new(), "Water")
 	add_named(DayCycle.new(), "DayCycle")
 	add_named(Leaves.new(), "Leaves")
+	add_named(SeaLife.new(), "SeaLife")
 	var smoke := OS.get_cmdline_user_args().has("--smoke")
 	set_process(smoke)
 
