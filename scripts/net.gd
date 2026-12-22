@@ -15,6 +15,7 @@ var last_error := ""
 
 
 func _ready() -> void:
+	multiplayer.peer_connected.connect(_on_peer_connected)
 	if DisplayServer.get_name() != "headless" and Engine.has_singleton("Steam"):
 		start_steam()
 	var args := OS.get_cmdline_user_args()
@@ -23,6 +24,14 @@ func _ready() -> void:
 		host_enet.call_deferred()
 	elif join_at >= 0 and join_at + 1 < args.size():
 		join_enet.call_deferred(args[join_at + 1])
+
+
+# ENet answers a ping spike by dropping unreliable packets for seconds, and loading the world is such a
+# spike. Without this, the host can miss a new player's first moves.
+func _on_peer_connected(id: int) -> void:
+	var peer := multiplayer.multiplayer_peer
+	if peer is ENetMultiplayerPeer and multiplayer.is_server():
+		peer.get_peer(id).throttle_configure(5000, 32, 0)
 
 
 func start_steam() -> void:
