@@ -71,6 +71,11 @@ func clear() -> void:
 	best = []
 
 
+@rpc("authority", "call_remote", "reliable")
+func set_best(record: Array) -> void:
+	best = record
+
+
 func move(id: int, holder: int, boat: int, pos: Vector3, vel := Vector3.ZERO) -> void:
 	var it: Dictionary = all[id]
 	put.rpc(id, it.kind, it.kg, holder, boat, pos, vel)
@@ -80,6 +85,8 @@ func send_all(peer: int) -> void:
 	for id: int in all:
 		var it: Dictionary = all[id]
 		put.rpc_id(peer, id, it.kind, it.kg, it.holder, it.boat, it.pos, it.vel)
+	# The record fish may be long gone, so the newcomer cannot work it out from what is left.
+	set_best.rpc_id(peer, best)
 
 
 func spawn(kind: int, kg: float, boat: int, pos: Vector3) -> void:
