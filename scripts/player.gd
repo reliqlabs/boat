@@ -218,10 +218,15 @@ func is_airborne() -> bool:
 	return state == ABOARD and pos.y > boat.deck.floor_y + 0.01
 
 
+# Owner only: from pushing off until the landing has been dealt with, even a hair above the deck.
+func is_flying() -> bool:
+	return is_airborne() or vy != 0.0
+
+
 # Pushing off shoves the boat down just as hard.
 func jump() -> void:
 	var speed := JUMP * burden()
-	if state == ABOARD and not is_airborne() and stun == 0.0 and boat.station_of(peer) == "":
+	if state == ABOARD and not is_flying() and stun == 0.0 and boat.station_of(peer) == "":
 		vy = speed
 		boat.thump.rpc_id(1, pos, MASS * speed)
 	elif state == WORLD and not in_water and vy == 0.0:
@@ -273,6 +278,8 @@ func _physics_process(dt: float) -> void:
 func interact() -> void:
 	var held := boat.station_of(peer) if state == ABOARD else ""
 	var station := held if held != "" else aim
+	if station != "" and is_flying():
+		return
 	if station != "":
 		boat.req_station.rpc_id(1, station)
 	elif aim_item != 0:
@@ -358,7 +365,9 @@ func use_item(dt: float) -> void:
 
 func tick_aboard(dt: float) -> void:
 	var station := boat.station_of(peer)
-	if station != "" and not boat.sunk:
+	var flying := is_flying()
+	# The host may grant a post after its taker has jumped; let them land on it first.
+	if station != "" and not boat.sunk and not flying:
 		fishing.stop()
 		work_station(station)
 		return
@@ -367,7 +376,6 @@ func tick_aboard(dt: float) -> void:
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
 	var p := Vector2(pos.x, pos.z)
 	var floor_y := boat.deck.floor_y
-	var flying := is_airborne() or vy > 0.0
 	if flying:
 		p += slide_vel * dt
 		vy -= 9.8 * dt

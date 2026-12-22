@@ -15,6 +15,7 @@ func _ready() -> void:
 	test_sea()
 	test_world()
 	test_day()
+	test_no_free_jump_from_a_post()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -93,3 +94,36 @@ func test_world() -> void:
 func test_day() -> void:
 	check(DayCycle.sun_height(12.0) > 0.8 and DayCycle.sun_height(0.0) < -0.8, "sun is up at noon and down at midnight")
 	check(absf(DayCycle.sun_height(6.0)) < 0.01 and absf(DayCycle.sun_height(18.0)) < 0.01, "sun crosses the horizon at 6 and 18")
+
+
+# Grabbing a post in mid-air, or being given one late by the host, must not leave a stored jump behind.
+func test_no_free_jump_from_a_post() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new()
+	add_child(boat)
+	add_child(Items.new())
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.2))
+	player.jump()
+	for i in 5:
+		player.tick_aboard(1.0 / 60.0)
+	check(player.is_airborne(), "the player is in the air")
+	player.aim = "tiller"
+	player.interact()
+	check(boat.stations.is_empty(), "no taking a post in mid-air")
+	boat.stations["tiller"] = 1
+	for i in 60:
+		player.tick_aboard(1.0 / 60.0)
+	check(player.vy == 0.0 and not player.is_airborne(), "a late grant still ends in a landing, vy %.2f" % player.vy)
+	boat.stations.clear()
+	var top := 0.0
+	for i in 60:
+		player.tick_aboard(1.0 / 60.0)
+		top = maxf(top, player.pos.y - boat.deck.floor_y)
+	check(top < 0.01, "letting go does not jump, rose %.2f m" % top)
+	for node in get_children():
+		node.free()
