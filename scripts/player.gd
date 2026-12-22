@@ -56,7 +56,7 @@ var note := ""  # short HUD message
 var note_t := 0.0
 var fishing := Fishing.new(self)
 
-var body: MeshInstance3D
+var body: Figure
 var label := Label3D.new()
 var float_mesh: MeshInstance3D  # the bobber
 var camera: Camera3D
@@ -89,7 +89,8 @@ static func caller(node: Node) -> Player:
 
 
 func _ready() -> void:
-	body = build_body()
+	body = Figure.new(peer)
+	add_child(body)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
 	float_mesh = Greybox.add(self, Greybox.box(Vector3(0.16, 0.16, 0.16)), Color(0.9, 0.2, 0.1))
@@ -106,18 +107,6 @@ func _ready() -> void:
 	display_name = Net.steam.getPersonaName() if Net.steam else "player %s" % name
 	respawn()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-
-
-func build_body() -> MeshInstance3D:
-	var b := Blocks.new(peer)
-	var coat := Color.from_hsv(fmod(peer * 0.618034, 1.0), 0.6, 0.75)
-	for side in [-1.0, 1.0]:
-		b.lay(Vector3(0.17, 0.72, 0.19), Vector3(side * 0.11, 0.36, 0), Color(0.20, 0.22, 0.28))
-		b.lay(Vector3(0.13, 0.6, 0.15), Vector3(side * 0.3, 1.05, -0.03), coat.darkened(0.15))
-	b.lay(Vector3(0.44, 0.62, 0.26), Vector3(0, 1.04, 0), coat)
-	b.lay(Vector3(0.27, 0.28, 0.27), Vector3(0, 1.52, 0), Color(0.78, 0.60, 0.46))
-	b.lay(Vector3(0.33, 0.09, 0.36), Vector3(0, 1.68, -0.03), coat.darkened(0.45))
-	return b.build(self)
 
 
 # On the starting dock, facing the boats.
@@ -179,9 +168,9 @@ func _process(delta: float) -> void:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch
 		return
-	body.scale.y = 0.6 if crouch else 1.0
+	body.animate(self, shown_pos, delta)
 	body.visible = state != DEAD
-	label.position.y = body.scale.y * 1.7 + 0.3
+	label.position.y = Figure.TALL - body.sink + 0.3
 	label.text = display_name
 
 
