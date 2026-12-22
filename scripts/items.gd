@@ -6,6 +6,9 @@ class_name Items extends Node3D
 enum { ROD = 5, BUCKET, LANTERN }
 const GEAR := {ROD: ["rod", 1.0], BUCKET: ["bucket", 1.5], LANTERN: ["lantern", 2.0]}  # name, kg
 const REACH := 2.0
+const CORD := 0.36  # m from the hand to the foot of a hanging lantern
+const CARRY := 0.7  # share of the hand's movement a lantern simply follows; the rest makes it swing
+const STRIDE := 6.0  # rad/s
 const SMASH_SPEED := 3.0  # m/s, a lantern landing harder than this breaks
 const FISH_COLORS := [Color(0.65, 0.70, 0.75), Color(0.25, 0.45, 0.50), Color(0.50, 0.45, 0.30), Color(0.15, 0.20, 0.40), Color(0.75, 0.75, 0.80)]
 
@@ -21,6 +24,8 @@ var nodes := {}  # id -> Node3D
 
 func _enter_tree() -> void:
 	instance = self
+	# Drawn after the players, or whatever they hold trails a frame behind the camera and shudders.
+	process_priority = 1
 
 
 static func title(it: Dictionary) -> String:
@@ -175,12 +180,35 @@ func _physics_process(dt: float) -> void:
 	for id: int in all.keys():
 		var it: Dictionary = all[id]
 		if it.holder != 0:
+			if it.kind == LANTERN and Player.all.has(it.holder):
+				swing(it, Player.all[it.holder], dt)
 			if multiplayer.is_server():
 				follow_holder(id, it)
 		elif it.boat >= 0:
 			slide(id, it, dt)
 		elif it.vel != Vector3.ZERO:
 			fly(id, it, dt)
+
+
+func hand(p: Player) -> Transform3D:
+	return p.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.3, p.eye_height() - 0.65, -0.6))
+
+
+# A pendulum hung from the hand: walking, turning, jumping and the boat all set it going. Only for show.
+func swing(it: Dictionary, p: Player, dt: float) -> void:
+	var grip := hand(p) * (Vector3.UP * CORD)
+	if not it.has("grip") or grip.distance_to(it.grip) > 1.0:
+		it.grip = grip
+		it.foot = grip + Vector3.DOWN * CORD
+		it.pace = Vector3.ZERO
+	var moved: Vector3 = grip - it.grip
+	it.grip = grip
+	if moved.length() > 0.5 * dt:
+		it.pace += moved.normalized() * sin(Sea.time * STRIDE) * 0.9 * dt
+	it.pace += Vector3.DOWN * 9.8 * dt
+	var from: Vector3 = it.foot + moved * CARRY
+	it.foot = grip + (from + it.pace * dt - grip).normalized() * CORD
+	it.pace = (it.foot - from) / dt * exp(-1.4 * dt)
 
 
 # What a player holds goes down with them. If they disconnect, it drops where they stood.
@@ -290,8 +318,11 @@ func _process(_delta: float) -> void:
 		var node: Node3D = nodes[id]
 		if it.holder != 0:
 			var p: Player = Player.all.get(it.holder)
-			if p:
-				node.global_transform = p.global_transform * Transform3D(Basis(Vector3.RIGHT, 0.5 if it.kind == ROD else 0.0), Vector3(0.3, p.eye_height() - 0.65, -0.6))
+			if p and it.has("grip"):
+				var hang: Vector3 = (it.foot - it.grip).normalized()
+				node.global_transform = Transform3D(Basis(Quaternion(Vector3.DOWN, hang)) * p.global_basis, hand(p) * (Vector3.UP * CORD) + hang * CORD)
+			elif p:
+				node.global_transform = hand(p) * Transform3D(Basis(Vector3.RIGHT, 0.5 if it.kind == ROD else 0.0), Vector3.ZERO)
 		elif it.boat >= 0:
 			node.global_transform = Boat.fleet[it.boat].global_transform * Transform3D(Basis.IDENTITY, it.pos)
 		else:
