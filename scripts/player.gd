@@ -29,8 +29,13 @@ var pos := Vector3.ZERO  # feet; boat-local when ABOARD or CLIMB, world otherwis
 var yaw := 0.0  # relative to the boat when ABOARD or CLIMB, world otherwise
 var pitch := 0.0
 var crouch := false
+var pointing := false
 var bobber := Vector3.INF  # world; INF means no line out
 var tension := 0.0  # N
+var bite_t := 0.0
+var hooked := -1  # species
+var hooked_kg := 0.0
+var run_time := -1.0  # seconds into a run, negative at rest
 var display_name := ""
 
 var peer := 0
@@ -61,15 +66,15 @@ var arc: ThrowArc
 
 var body: Figure
 var label := Label3D.new()
-var float_mesh: MeshInstance3D  # the bobber
-var line_mesh: MeshInstance3D
+var line: Hooked
 var camera: Camera3D
 var shown_pos := Vector3.ZERO
 var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
 
 
 func _init() -> void:
-	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "bobber", "tension", "display_name"]))
+	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "pointing", "bobber", "tension",
+		"bite_t", "hooked", "hooked_kg", "run_time", "display_name"]))
 
 
 func _enter_tree() -> void:
@@ -97,13 +102,6 @@ func _ready() -> void:
 	add_child(body)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
-	var cork := Blocks.new()
-	cork.lay(Vector3(0.17, 0.18, 0.17), Vector3(0, 0.02, 0), Color(0.95, 0.95, 0.90))
-	cork.lay(Vector3(0.18, 0.18, 0.18), Vector3(0, 0.19, 0), Color(0.90, 0.16, 0.10))
-	float_mesh = cork.build(self)
-	float_mesh.top_level = true
-	line_mesh = Greybox.add(self, Greybox.box(Vector3.ONE), Color(0.92, 0.92, 0.88))
-	line_mesh.top_level = true
 	if not is_multiplayer_authority():
 		return
 	mine = self
@@ -172,7 +170,14 @@ func _process(delta: float) -> void:
 		shown_pos = shown_pos.lerp(pos, 1.0 - exp(-12.0 * delta))
 	shown_frame = frame
 	global_transform = Transform3D(Basis(Vector3.UP, heading()), boat.to_global(shown_pos) if is_on_boat() else shown_pos)
-	draw_line()
+	if bobber.is_finite():
+		if not line:
+			line = Hooked.new()
+			add_child(line)
+		line.draw(self, delta)
+	elif line:
+		line.queue_free()
+		line = null
 	if camera:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch
@@ -189,20 +194,6 @@ func _process(delta: float) -> void:
 	body.visible = state != DEAD
 	label.position.y = Figure.TALL - body.sink + 0.3
 	label.text = display_name
-
-
-func draw_line() -> void:
-	float_mesh.visible = bobber.is_finite()
-	line_mesh.visible = false
-	if not float_mesh.visible:
-		return
-	float_mesh.global_position = bobber
-	var tip := Items.instance.tip(self)
-	var run := bobber + Vector3.UP * 0.25 - tip
-	if run.length() > 0.1:
-		var side := Vector3.RIGHT if absf(run.normalized().y) > 0.99 else Vector3.UP
-		line_mesh.visible = true
-		line_mesh.global_transform = Transform3D(Basis.looking_at(run, side) * Basis.from_scale(Vector3(0.014, 0.014, run.length())), tip + run / 2.0)
 
 
 # shortcut: hardcoded keys, move to InputMap when adding rebinding or controller support
@@ -285,6 +276,7 @@ func _physics_process(dt: float) -> void:
 	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not in_water
+	pointing = key(KEY_F) and state != DEAD
 	stun = maxf(0.0, stun - dt)
 	match state:
 		ABOARD:

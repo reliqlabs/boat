@@ -65,11 +65,14 @@ func put(id: int, kind: int, kg: float, holder: int, boat: int, pos: Vector3, ve
 		best = [kind, kg]
 	all[id] = {kind = kind, kg = kg, holder = holder, boat = boat, pos = pos, vel = vel, hook = hook}
 	if not nodes.has(id):
-		nodes[id] = build(kind, kg)
+		nodes[id] = build(self, kind, kg)
 
 
 @rpc("authority", "call_local", "reliable")
 func remove(id: int) -> void:
+	var it: Dictionary = all.get(id, {})
+	if it and it.holder == 0 and it.boat == -1 and it.pos.y < Sea.height(it.pos.x, it.pos.z) + 0.4:
+		Wash.splash(it.pos, 0.3 + it.kg * 0.02)
 	all.erase(id)
 	if nodes.has(id):
 		nodes[id].queue_free()
@@ -101,8 +104,8 @@ func send_all(peer: int) -> void:
 	set_best.rpc_id(peer, best)
 
 
-func spawn(kind: int, kg: float, boat: int, pos: Vector3, hook := -1) -> void:
-	put.rpc(next_id, kind, kg, 0, boat, pos, Vector3.ZERO, hook)
+func spawn(kind: int, kg: float, boat: int, pos: Vector3, hook := -1, holder := 0) -> void:
+	put.rpc(next_id, kind, kg, holder, boat, pos, Vector3.ZERO, hook)
 	next_id += 1
 
 
@@ -212,11 +215,13 @@ func land_fish(species: int, kg: float) -> void:
 	var p := Player.caller(self)
 	if not p or p.state > Player.ABOARD or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
 		return
+	var id := held_id(p)
+	if id == 0 or all[id].kind != ROD:
+		return
 	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
-	if p.state == Player.ABOARD:
-		spawn(species, kg, p.boat_id, Vector3(p.pos.x * 0.6, p.boat.deck.floor_y, p.pos.z))
-	else:
-		spawn(species, kg, -1, Vector3(p.pos.x, World.instance.ground_height(p.pos.x, p.pos.z), p.pos.z))
+	var floor_y := p.boat.deck.floor_y if p.state == Player.ABOARD else World.instance.ground_height(p.pos.x, p.pos.z)
+	move(id, 0, p.boat_id if p.state == Player.ABOARD else -1, Vector3(p.pos.x, floor_y, p.pos.z))
+	spawn(species, kg, -1, p.feet(), -1, p.peer)
 
 
 func held_id(p: Player) -> int:
@@ -375,9 +380,9 @@ func land_aboard(id: int, it: Dictionary, b: Boat, l: Vector3) -> void:
 
 # --- Drawing ---
 
-func build(kind: int, kg: float) -> Node3D:
+static func build(parent: Node, kind: int, kg: float) -> Node3D:
 	var node := Node3D.new()
-	add_child(node)
+	parent.add_child(node)
 	var b := Blocks.new(kind + 1)
 	match kind:
 		ROD:
@@ -405,9 +410,10 @@ func build(kind: int, kg: float) -> Node3D:
 		_:
 			var long := Fish.length(kg)
 			var skin: Color = FISH_COLORS[kind]
-			b.lay(Vector3(long * 0.7, long * 0.2, long * 0.14), Vector3(-long * 0.1, long * 0.1, 0), skin)
-			b.lay(Vector3(long * 0.16, long * 0.24, long * 0.05), Vector3(long * 0.36, long * 0.12, 0), skin.darkened(0.2))
-			b.lay(Vector3(long * 0.05, long * 0.05, long * 0.16), Vector3(-long * 0.36, long * 0.14, 0), Color(0.05, 0.05, 0.05))
+			b.lay(Vector3(0.75, 0.2, 0.14) * long, Vector3(-0.075, 0.1, 0) * long, skin, Basis.IDENTITY, 0.0)
+			b.lay(Vector3(0.18, 0.29, 0.05) * long, Vector3(0.36, 0.145, 0) * long, skin.darkened(0.2), Basis.IDENTITY, 0.0)
+			b.lay(Vector3(0.61, 0.06, 0.15) * long, Vector3(-0.13, 0.035, 0) * long, skin.lightened(0.5), Basis.IDENTITY, 0.0)
+			b.lay(Vector3(0.05, 0.05, 0.16) * long, Vector3(-0.36, 0.14, 0) * long, Color(0.05, 0.05, 0.05), Basis.IDENTITY, 0.0)
 	b.build(node)
 	return node
 
@@ -418,6 +424,17 @@ func dangle(it: Dictionary, grip: Vector3, heading: float) -> Transform3D:
 	return Transform3D(Basis(Quaternion(Vector3.DOWN, down)) * Basis(Vector3.UP, heading), grip + down * CORD)
 
 
+func carry_fish(p: Player, kg: float) -> Transform3D:
+	var long := Fish.length(kg)
+	if p.camera and p.camera.current:
+		var distance := maxf(0.5, long * 0.62)
+		var at := Vector3(0.18, -0.44 * distance - 0.1 * long, -distance)
+		# Keep the same apparent size close to the eye, clear of the deck.
+		return p.camera.global_transform * Transform3D(Basis(Vector3.BACK, 0.08), at).scaled(Vector3.ONE * (0.44 / distance))
+	var grip := Vector3(-0.175 if kg > 5.0 else 0.0, 0.05 - long * 0.08, 0.025)
+	return hand(p) * Transform3D(Basis(Vector3.BACK, 0.08), grip)
+
+
 func _process(_delta: float) -> void:
 	for id: int in all:
 		var it: Dictionary = all[id]
@@ -426,6 +443,8 @@ func _process(_delta: float) -> void:
 			var p: Player = Player.all.get(it.holder)
 			if p and it.has("grip"):
 				node.global_transform = dangle(it, hand(p) * (Vector3.UP * CORD), p.global_rotation.y)
+			elif p and it.kind < ROD:
+				node.global_transform = carry_fish(p, it.kg)
 			elif p:
 				node.global_transform = rod(p) if it.kind == ROD else hand(p)
 		elif it.hook >= 0 and it.has("grip"):

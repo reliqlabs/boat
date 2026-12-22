@@ -22,14 +22,13 @@ var charge := 0.0
 var mark := Vector3.ZERO  # where the float is flying to
 var cast_t := 0.0  # 0 at the rod .. 1 in the water
 var wait_t := 0.0
-var bite_t := 0.0
-var species := 0
-var mass := 0.0
 var pull := 0.0
 var stamina := 0.0
 var dist := 0.0
 var dir := Vector2.ZERO
-var running := false
+var running: bool:
+	get:
+		return angler.run_time >= 0.0
 var phase_t := 0.0
 var over_t := 0.0
 var was_down := false
@@ -43,6 +42,10 @@ func stop(note := "") -> void:
 	state = IDLE
 	angler.bobber = Vector3.INF
 	angler.tension = 0.0
+	angler.bite_t = 0.0
+	angler.hooked = -1
+	angler.hooked_kg = 0.0
+	angler.run_time = -1.0
 	if note != "":
 		angler.say(note)
 
@@ -69,18 +72,20 @@ func tick(dt: float) -> void:
 				wait_for_bite()
 		WAITING:
 			wait_t -= dt
-			float_bobber(0.0)
+			var nibble := maxf(0.0, 1.0 - absf(wait_t - 0.9) * 7.0) + maxf(0.0, 1.0 - absf(wait_t - 0.4) * 7.0)
+			float_bobber(-0.14 * nibble)
 			if angler.eye().distance_to(angler.bobber) > LEASH:
 				stop("out of line.")
 			elif wait_t <= 0.0:
 				state = BITE
-				bite_t = STRIKE_TIME
+				angler.bite_t = STRIKE_TIME
 		BITE:
-			bite_t -= dt
-			float_bobber(-0.3)
+			angler.bite_t -= dt
+			var cycle := fposmod(STRIKE_TIME - angler.bite_t, 0.5)
+			float_bobber(-0.6 + 0.68 * smoothstep(0.19, 0.36, cycle) - 0.68 * smoothstep(0.4, 0.5, cycle))
 			if pressed:
 				hook()
-			elif bite_t <= 0.0:
+			elif angler.bite_t <= 0.0:
 				angler.say("it got away.")
 				wait_for_bite()
 		FIGHT:
@@ -137,6 +142,7 @@ func hint() -> String:
 
 func wait_for_bite() -> void:
 	state = WAITING
+	angler.bite_t = 0.0
 	wait_t = randf_range(3.0, 12.0)
 
 
@@ -145,15 +151,16 @@ func float_bobber(offset: float) -> void:
 
 
 func hook() -> void:
-	species = Fish.roll()
-	var kind: Dictionary = Fish.KINDS[species]
-	mass = lerpf(kind.min, kind.max, randf() * randf())
-	pull = kind.pull * lerpf(0.6, 1.0, inverse_lerp(kind.min, kind.max, mass))
+	angler.bite_t = 0.0
+	angler.hooked = Fish.roll()
+	var kind: Dictionary = Fish.KINDS[angler.hooked]
+	angler.hooked_kg = lerpf(kind.min, kind.max, randf() * randf())
+	pull = kind.pull * lerpf(0.6, 1.0, inverse_lerp(kind.min, kind.max, angler.hooked_kg))
 	stamina = kind.stamina * randf_range(0.7, 1.3)
 	var line := angler.bobber - angler.feet()
 	dist = Vector2(line.x, line.z).length()
 	dir = Vector2(line.x, line.z).normalized()
-	running = true
+	angler.run_time = 0.0
 	phase_t = randf_range(1.0, 3.0)
 	over_t = 0.0
 	state = FIGHT
@@ -162,10 +169,12 @@ func hook() -> void:
 func fight(dt: float, reeling: bool) -> void:
 	phase_t -= dt
 	if phase_t <= 0.0:
-		running = not running
+		angler.run_time = -1.0 if running else 0.0
 		phase_t = randf_range(1.0, 3.0) if running else randf_range(1.0, 2.5)
 	if stamina <= 0.0:
-		running = false
+		angler.run_time = -1.0
+	if running:
+		angler.run_time += dt
 
 	var target := pull * 0.1
 	if running and reeling:
@@ -183,8 +192,11 @@ func fight(dt: float, reeling: bool) -> void:
 
 	angler.tension = lerpf(angler.tension, target, 1.0 - exp(-6.0 * dt))
 	dir = dir.rotated(randf_range(-1.0, 1.0) * deg_to_rad(20.0) * dt)
-	angler.bobber = angler.feet() + Vector3(dir.x, 0.0, dir.y) * dist
-	float_bobber(0.0)
+	var surge := sin(PI * clampf(angler.run_time, 0.0, 1.0))
+	var across := Vector3(-dir.y, 0.0, dir.x)
+	angler.bobber = angler.feet() + Vector3(dir.x, 0.0, dir.y) * (dist + 0.8 * surge) + across * sin(Sea.time * 5.0) * (0.12 + 0.4 * surge)
+	var leap := clampf((angler.run_time - 0.1) / 0.8, 0.0, 1.0)
+	float_bobber(4.0 * leap * (1.0 - leap) * (0.4 + 0.32 * Fish.length(angler.hooked_kg)))
 
 	over_t = maxf(0.0, over_t + (dt if angler.tension > LINE_LIMIT else -dt))
 	if over_t > SNAP_TIME:
@@ -192,8 +204,8 @@ func fight(dt: float, reeling: bool) -> void:
 	elif dist > SPOOL:
 		stop("out of line.")
 	elif dist <= LAND_AT:
-		Items.instance.land_fish.rpc_id(1, species, mass)
-		stop("%s, %.1f kg." % [Fish.KINDS[species].name, mass])
+		Items.instance.land_fish.rpc_id(1, angler.hooked, angler.hooked_kg)
+		stop("%s, %.1f kg." % [Fish.KINDS[angler.hooked].name, angler.hooked_kg])
 
 
 # Acceleration on the angler toward the fish, in the (x, z) of whatever they stand on.

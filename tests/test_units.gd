@@ -265,7 +265,13 @@ func test_fish_can_be_caught() -> void:
 			ticks += 1
 		click(false)
 		check(not items.best.is_empty(), "a fish can be caught from the %s" % place)
-		check(items.all.values().any(func(it: Dictionary) -> bool: return it.kind < Items.ROD and it.boat == (boat.id if place == "boat" else -1)), "the catch lies on the %s" % place)
+		var catch_kind := items.held_kind(player.peer)
+		check(catch_kind >= 0 and catch_kind < Items.ROD, "the angler holds the fish on the %s" % place)
+		var rod: Dictionary = items.all[id]
+		check(rod.holder == 0 and rod.boat == (boat.id if place == "boat" else -1) and rod.pos.is_equal_approx(player.pos), "the rod lies at the angler's feet on the %s" % place)
+		var count := items.all.size()
+		items.land_fish(0, 0.1)
+		check(items.all.size() == count, "the angler needs the rod to land another fish")
 	for node in get_children():
 		node.free()
 

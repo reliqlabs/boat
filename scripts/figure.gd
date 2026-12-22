@@ -29,6 +29,9 @@ var stride := 0.0
 var panic := 0.0
 var sink := 0.0  # m the hips are lowered by bent knees
 var sink_v := 0.0
+var last_trim := 0.0
+var haul := 0.0  # how hard a sheet is being worked, 0..1
+var haul_t := 0.0
 
 
 func _init(peer: int) -> void:
@@ -105,12 +108,14 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 	var scared: bool = p.state == Player.CLIMB or absf(v.y) > 1.2 or Sea.covers(p.global_position + Vector3.UP * 0.9)
 	panic = move_toward(panic, float(scared), 6.0 * delta)
 
-	# The knees fold to crouch and give on landing.
+	var station := p.boat.station_of(p.peer) if p.state == Player.ABOARD else ""
+	var low := 0.7 if p.crouch else 0.5 if station != "" else 0.0
+	# The knees fold to crouch or work a post, and give on landing.
 	if fall < -1.0 and v.y > fall:
 		sink_v += (v.y - fall) * 0.5
 	fall = v.y
 	var dt := minf(delta, 0.03)
-	sink_v += (((0.7 if p.crouch else 0.0) - sink) * 130.0 - sink_v * 14.0) * dt
+	sink_v += ((low - sink) * 130.0 - sink_v * 14.0) * dt
 	sink = clampf(sink + sink_v * dt, 0.0, 0.8)
 	hips.position.y = BOOT + leg - sink - 0.09 * go * absf(sin(stride)) + 0.01 * sin(clock * 1.7)
 
@@ -133,12 +138,43 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 		elbows[i].rotation.x = lower
 	var held := Items.instance.held_by(p.peer)
 	if held:
-		reach(Vector3(0.3, p.eye_height() - 0.6 + (Items.CORD if held.kind == Items.LANTERN else 0.0), -0.6))
+		var up := p.eye_height() - 0.6
+		reach(1, Vector3(0.3, up + (Items.CORD if held.kind == Items.LANTERN else 0.0), -0.6))
+		if p.tension > 0.0 or (held.kind < Items.ROD and held.kg > 5.0):
+			reach(0, Vector3(-0.05, up, -0.55))
+	elif station != "":
+		work(p, station, delta)
+	if p.pointing:
+		var hand := 0 if held or station == "tiller" else 1
+		var from := hips.position + torso.basis * shoulders[hand].position
+		reach(hand, from + Vector3(0, sin(p.pitch), -cos(p.pitch)) * arm)
 
 
-# Bends the right arm so its hand is at a point, given from the player's feet.
-func reach(to: Vector3) -> void:
-	var away := to - hips.position - torso.basis * shoulders[1].position
+# Both hands on the tiller, or hand over hand on a sheet, faster while it runs.
+func work(p: Player, station: String, delta: float) -> void:
+	var b := p.boat
+	var here := p.global_transform.affine_inverse() * b.global_transform
+	if station == "tiller":
+		var bar := Transform3D(Basis(Vector3.UP, b.rudder), Vector3(0, b.deck.gunwale_y + 0.12, 1.95 * b.size))
+		for i in 2:
+			reach(i, here * (bar * Vector3(0, 0, (-0.72 + 0.12 * i) * b.size)))
+		return
+	var trim := b.trims[station.get_slice(":", 1).to_int()]
+	var pull := clampf(absf(trim - last_trim) / maxf(delta, 0.001) * 4.0, 0.12, 1.0)
+	last_trim = trim
+	haul = lerpf(haul, pull, 1.0 - exp(-6.0 * delta))
+	haul_t += delta * (2.0 + 9.0 * haul)
+	var post := here * Vector3(p.pos.x, b.deck.floor_y + 0.45, p.pos.z)
+	for i in 2:
+		var beat := sin(haul_t + i * PI) * haul
+		reach(i, post + Vector3(0, 0.22 + 0.24 * beat, -0.30 - 0.14 * beat))
+
+
+# Bends an arm (0 left, 1 right) so its hand is at a point, given from the player's feet.
+func reach(i: int, to: Vector3) -> void:
+	var away := torso.transform.affine_inverse() * (to - hips.position) - shoulders[i].position
+	var dir := away.normalized()
 	var stretch := acos(clampf(away.length() / arm, 0.0, 1.0))
-	shoulders[1].rotation = Vector3(atan2(-away.z, -away.y) - stretch - torso.rotation.x, 0, 0)
-	elbows[1].rotation.x = 2.0 * stretch
+	var hinge := (Vector3.RIGHT - dir * dir.x).normalized()
+	shoulders[i].basis = Basis(hinge, -dir, hinge.cross(-dir)) * Basis(Vector3.RIGHT, -stretch)
+	elbows[i].rotation.x = 2.0 * stretch
