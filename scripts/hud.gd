@@ -1,6 +1,6 @@
 class_name HUD extends CanvasLayer
 
-const KEYS := "WASD  move\nMouse  look\nCtrl  crouch\nE  use / pick up / climb\nG  throw\nQ  put down\nEsc  menu"
+const KEYS := "WASD  move\nMouse  look\nCtrl  crouch\nSpace  jump\nE  use / pick up / climb\nG  throw\nQ  put down\nEsc  menu"
 const HOW_TO := {
 	Items.ROD: "Left mouse: hold to cast, click on \"!\", hold to reel. Right mouse: cancel",
 	Items.BUCKET: "Left mouse: bail water or douse fire",

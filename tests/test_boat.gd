@@ -24,6 +24,7 @@ func _ready() -> void:
 	await crowd_at_the_rail_only_heels_the_cutter()
 	await sails_raised_at_the_mooring_capsize()
 	await fire_sinks_the_boat()
+	await jumping_rocks_small_boats()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -178,3 +179,21 @@ func fire_sinks_the_boat() -> void:
 	check(boat.fire > 0.5 and not boat.sunk, "the fire grows, %.2f" % boat.fire)
 	await run(120.0, func() -> bool: return boat.sunk)
 	check(boat.sunk, "the burnt boat sinks, burnt %.2f bilge %.0f" % [boat.burnt, boat.bilge])
+
+
+# A person landing 0.3 m off centre after a jump off the dock.
+func jumping_rocks_small_boats() -> void:
+	var rolls := {}
+	for kind in [Fleet.PRAM, Fleet.DINGHY, Fleet.CUTTER]:
+		launch(Vector3.ZERO, kind)
+		await run(5.0)
+		boat.extra_loads.append([Vector3(0.3, boat.deck.floor_y + 0.9, 0.0), CREW])
+		boat.take_kick(Vector3(0.3, boat.deck.floor_y, 0.0), CREW * 5.0)
+		var worst := [0.0]
+		await run(6.0, func() -> bool:
+			worst[0] = maxf(worst[0], roll_deg())
+			return false)
+		rolls[kind] = worst[0]
+	check(rolls[Fleet.PRAM] > 60.0, "a hard landing rolls the pram over, %.0f deg" % rolls[Fleet.PRAM])
+	check(rolls[Fleet.DINGHY] > 8.0 and rolls[Fleet.DINGHY] < 60.0, "the dinghy lurches but stays up, %.0f deg" % rolls[Fleet.DINGHY])
+	check(rolls[Fleet.CUTTER] < 3.0, "the cutter hardly notices, %.1f deg" % rolls[Fleet.CUTTER])

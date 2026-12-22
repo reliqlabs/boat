@@ -13,6 +13,7 @@ const HELD := ["tiller", "main", "jib_p", "jib_s"]
 const REACH := 1.5
 const SCOOP := 4.0  # kg
 const KNOCK_SPEED := 6.0
+const MAX_KICK := 900.0  # N s, a person landing at 12 m/s
 const HEAD_HEIGHT := 1.7  # a boom higher than this above the deck clears everyone
 const FIRE_GROWTH := 1.0 / 25.0  # per s
 const BURN_RATE := 1.0 / 60.0  # per s, fully ablaze
@@ -254,6 +255,17 @@ func drop_absent_crew() -> void:
 			release_station(station)
 
 
+# Someone jumping off the deck or landing on it.
+@rpc("any_peer", "call_local", "reliable")
+func thump(at: Vector3, kick: float) -> void:
+	if Player.caller(self) and at.is_finite() and is_finite(kick):
+		take_kick(at, clampf(kick, 0.0, MAX_KICK))
+
+
+func take_kick(at: Vector3, kick: float) -> void:
+	apply_impulse(Vector3.DOWN * kick, to_global(at) - global_position)
+
+
 # One bucket: over the fire if there is one, else out of the bilge.
 @rpc("any_peer", "call_local", "reliable")
 func bail() -> void:
@@ -339,7 +351,7 @@ func gather_loads() -> Array:
 	var loads := []
 	var crew_points := {}
 	for p: Player in Player.all.values():
-		if not p.is_on_boat() or p.boat_id != id:
+		if not p.is_on_boat() or p.boat_id != id or p.is_airborne():
 			continue
 		var low := p.crouch or p.state == Player.CLIMB or station_of(p.peer) != ""
 		crew_points[p.peer] = crew_point(p.pos, 0.45 if low else 0.9)

@@ -4,6 +4,7 @@ enum { WORLD, ABOARD, CLIMB, DEAD }
 const MASS := 75.0
 const WALK := 2.5
 const CREEP := 1.2  # crouching and walking on the bottom
+const JUMP := 3.2  # m/s, about half a metre up
 const WADE_DEPTH := 1.2
 const FLOAT_DEPTH := 1.35  # feet below the surface on falling in
 const SINK_SPEED := 0.35
@@ -41,7 +42,8 @@ var paused := false
 var prompt := ""
 var slide_vel := Vector2.ZERO
 var stun := 0.0
-var vy := 0.0
+var vy := 0.0  # m/s up; relative to the boat when ABOARD
+var jumped := false  # in the air from a jump, so a landing hits with full force
 var in_water := false
 var sink_t := 0.0
 var dead_t := 0.0
@@ -117,6 +119,7 @@ func respawn() -> void:
 	slide_vel = Vector2.ZERO
 	stun = 0.0
 	vy = 0.0
+	jumped = false
 	in_water = false
 	sink_t = 0.0
 	dead_t = 0.0
@@ -184,10 +187,28 @@ func move_dir() -> Vector2:
 
 
 # Heavy items slow their carrier down.
-func walk_speed() -> float:
-	var speed := CREEP if crouch or in_water else WALK
+func burden() -> float:
 	var haul := Items.instance.held_by(peer)
-	return speed * clampf(1.0 - haul.kg / 120.0, 0.15, 1.0) if haul else speed
+	return clampf(1.0 - haul.kg / 120.0, 0.15, 1.0) if haul else 1.0
+
+
+func walk_speed() -> float:
+	return (CREEP if crouch or in_water else WALK) * burden()
+
+
+func is_airborne() -> bool:
+	return state == ABOARD and pos.y > boat.deck.floor_y + 0.01
+
+
+# Pushing off shoves the boat down just as hard.
+func jump() -> void:
+	var speed := JUMP * burden()
+	if state == ABOARD and not is_airborne() and stun == 0.0 and boat.station_of(peer) == "":
+		vy = speed
+		boat.thump.rpc_id(1, pos, MASS * speed)
+	elif state == WORLD and not in_water and vy == 0.0:
+		vy = speed
+		jumped = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -200,6 +221,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_E:
 				interact()
+			KEY_SPACE:
+				jump()
 			KEY_G:
 				Items.instance.throw_held.rpc_id(1, -camera.global_basis.z)
 			KEY_Q:
@@ -340,11 +363,33 @@ func tick_aboard(dt: float) -> void:
 	pick_target()
 	use_item(dt)
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
-	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, boat.global_basis, dt, fishing.drag())
-	slide_vel = res[1]
-	var p: Vector2 = res[0] + walk * walk_speed() * dt
-	pos = Vector3(p.x, boat.deck.floor_y, p.y)
-	if boat.sunk or not boat.deck.contains(p.x, p.y):
+	var p := Vector2(pos.x, pos.z)
+	var floor_y := boat.deck.floor_y
+	var flying := is_airborne() or vy > 0.0
+	if flying:
+		p += slide_vel * dt
+		vy -= 9.8 * dt
+		pos.y += vy * dt
+		if pos.y <= floor_y:
+			boat.thump.rpc_id(1, pos, MASS * -vy)
+			flying = false
+	else:
+		var res := Deck.slide_step(p, slide_vel, boat.global_basis, dt, fishing.drag())
+		p = res[0]
+		slide_vel = res[1]
+	if not flying:
+		vy = 0.0
+		pos.y = floor_y
+	p += walk * walk_speed() * dt
+	pos = Vector3(p.x, pos.y, p.y)
+	if not boat.sunk and boat.deck.contains(p.x, p.y):
+		return
+	if flying:
+		var rise := vy
+		to_world()
+		vy = rise
+		jumped = true
+	else:
 		leave_boat(walk)
 
 
@@ -375,14 +420,16 @@ func to_boat(b: Boat, new_state: int, local: Vector3) -> void:
 	yaw = wrapf(yaw - b.global_rotation.y, -PI, PI)
 	state = new_state
 	slide_vel = Vector2.ZERO
+	vy = 0.0
+	jumped = false
 	in_water = false
 
 
-# Steps onto whichever boat's deck is under a world point.
-func board_at(p: Vector3) -> bool:
+# Gets onto whichever boat's deck is under a world point: a careful step down, or a jump that has to land.
+func board_at(p: Vector3, landing := false) -> bool:
 	for b in Boat.fleet:
 		var l := b.to_local(p)
-		if not b.sunk and l.y > -1.5 and l.y < 1.6 and b.deck.contains(l.x, l.z):
+		if not b.sunk and l.y > -1.5 and l.y < (b.deck.floor_y if landing else 1.6) and b.deck.contains(l.x, l.z):
 			to_boat(b, ABOARD, Vector3(l.x, b.deck.floor_y, l.z))
 			return true
 	return false
@@ -400,14 +447,20 @@ func tick_world(dt: float) -> void:
 	if pos.y <= ground:
 		pos.y = ground
 		vy = 0.0
+		jumped = false
 	# The slack keeps a sinking player in the water while a wave drops away.
 	var slack := 0.3 if in_water else 0.0
 	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
 	if not in_water:
 		sink_t = 0.0
 		pick_target()
-		board_at(pos)
+		var fall := -vy
+		if not jumped:
+			board_at(pos)
+		elif fall > 0.0 and board_at(pos, true):
+			boat.thump.rpc_id(1, pos, MASS * fall)
 		return
+	jumped = false
 	sink_t += dt
 	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)
 	vy = 0.0
