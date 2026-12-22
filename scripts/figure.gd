@@ -1,9 +1,9 @@
 class_name Figure extends Node3D
 
-# What others see of a player: a blank face on a tiny body with far too much arm and leg. Everyone's
+# What others see of a player: a blank slab of a head on a tiny body with far too much arm and leg. Everyone's
 # proportions differ, but only for show; all players weigh, reach and see the same.
 
-const TALL := 1.95  # m, to the top of the hood
+const TALL := 1.95  # m, to the top of the head
 const BOOT := 0.09
 const HEAD := 0.42  # a slab: tall, narrow and flat
 const FACE := [Color(0.90, 0.80, 0.70), Color(0.76, 0.62, 0.52), Color(0.52, 0.40, 0.33), Color(0.84, 0.71, 0.60)]
@@ -52,12 +52,7 @@ func _init(peer: int) -> void:
 	head.position.y = chest
 	b = Blocks.new(peer + 1)
 	b.lay(Vector3(0.09, 0.10, 0.09), Vector3(0, 0.02, 0), dark, Basis.IDENTITY, 0.0)
-	b.lay(Vector3(0.19, HEAD * 0.92, 0.07), Vector3(0, 0.06 + HEAD / 2.0, -0.02), FACE[rng.randi_range(0, FACE.size() - 1)], Basis.IDENTITY, 0.0)
-	for side in [-1.0, 1.0]:
-		b.lay(Vector3(0.03, HEAD, 0.10), Vector3(side * 0.105, 0.06 + HEAD / 2.0, 0.01), coat, Basis.IDENTITY, 0.5)
-		b.add(Vector3(0.026, 0.04, 0.02), Transform3D(Basis.IDENTITY, Vector3(side * 0.045, 0.06 + HEAD * 0.6, -0.06)), Color(0.05, 0.05, 0.06))
-	b.lay(Vector3(0.24, 0.035, 0.12), Vector3(0, 0.06 + HEAD, 0.0), coat, Basis.IDENTITY, 0.5)
-	b.lay(Vector3(0.23, HEAD, 0.03), Vector3(0, 0.06 + HEAD / 2.0, 0.05), coat, Basis.IDENTITY, 0.5)
+	b.lay(Vector3(0.23, HEAD, 0.11), Vector3(0, 0.06 + HEAD / 2.0, 0), FACE[rng.randi_range(0, FACE.size() - 1)], Basis.IDENTITY, 0.0)
 	b.build(head)
 
 	for side in [-1.0, 1.0]:
