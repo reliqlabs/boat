@@ -13,6 +13,7 @@ func _ready() -> void:
 	test_rig()
 	test_deck()
 	test_sea()
+	test_world()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -57,3 +58,23 @@ func test_sea() -> void:
 		check(absf(h) <= 0.82, "height %f in range" % h)
 		var speed: float = Sea.wind(Vector3.ZERO).length()
 		check(speed >= 1.0 and speed <= 12.5, "wind speed %f in range" % speed)
+
+
+func test_world() -> void:
+	var a := World.new()
+	var b := World.new()
+	a.generate(42)
+	b.generate(42)
+	var centres := a.islands.map(func(i: Dictionary) -> Vector2: return i.pos)
+	check(centres == b.islands.map(func(i: Dictionary) -> Vector2: return i.pos), "same seed gives the same islands")
+	check(centres.size() > 1, "sea has %d islands" % centres.size())
+	for i in centres.size():
+		for j in i:
+			check(centres[i].distance_to(centres[j]) >= 600.0, "islands %d and %d keep their distance" % [i, j])
+	var first: Dictionary = a.islands[0]
+	check(a.ground_height(first.pos.x, first.pos.y) > 0.0, "island centre is above water")
+	var mid: Vector2 = (first.pier_start + first.pier_end) / 2.0
+	check(a.ground_height(mid.x, mid.y) >= 1.0, "pier is walkable")
+	check(a.ground_height(99999, 99999) == -100.0, "no ground in open sea")
+	a.free()
+	b.free()

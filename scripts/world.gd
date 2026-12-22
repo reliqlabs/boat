@@ -1,0 +1,166 @@
+class_name World extends Node3D
+
+const MAX_ISLANDS := 12
+const EXTENT := 2000.0
+const SPACING := 600.0
+const NO_GROUND := -100.0
+const GRID := 41
+const PIER_WIDTH := 2.4
+const PIER_TOP := 1.0
+const PIER_BOTTOM := -3.0
+const SAND := Color(0.76, 0.70, 0.50)
+const GRASS := Color(0.33, 0.45, 0.27)
+const ROCK := Color(0.42, 0.42, 0.40)
+
+static var instance: World
+
+# Sorted by distance from the origin. Keys: pos (x, z), r, h, noise, out (pier direction),
+# pier_start, pier_end, bollard, cell, grid.
+var islands := []
+
+
+func _enter_tree() -> void:
+	instance = self
+
+
+func generate(run_seed: int) -> void:
+	for c in get_children():
+		c.free()
+	islands.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = run_seed
+	var centres := place_centres(rng)
+	for i in centres.size():
+		var noise := FastNoiseLite.new()
+		noise.seed = run_seed + 10 + i
+		noise.frequency = 0.02
+		var isl := {pos = centres[i], r = rng.randf_range(40, 90), h = rng.randf_range(8, 30), noise = noise}
+		var phi := rng.randf() * TAU
+		var shore := shore_radius(isl, phi)
+		isl.out = Vector2.from_angle(phi)
+		isl.pier_start = isl.pos + isl.out * 0.85 * shore
+		isl.pier_end = isl.pos + isl.out * (shore + 16.0)
+		var tie: Vector2 = isl.pier_end - isl.out * 0.5
+		isl.bollard = Vector3(tie.x, PIER_TOP + 0.2, tie.y)
+		islands.append(isl)
+		build_land(isl)
+		build_pier(isl)
+
+
+func place_centres(rng: RandomNumberGenerator) -> Array[Vector2]:
+	var centres: Array[Vector2] = []
+	for attempt in 2000:
+		if centres.size() == MAX_ISLANDS:
+			break
+		var c := Vector2(rng.randf_range(-EXTENT, EXTENT), rng.randf_range(-EXTENT, EXTENT))
+		if centres.all(func(o: Vector2) -> bool: return o.distance_to(c) >= SPACING):
+			centres.append(c)
+	centres.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.length_squared() < b.length_squared())
+	return centres
+
+
+func shore_radius(isl: Dictionary, ang: float) -> float:
+	return isl.r * (1.0 + 0.25 * isl.noise.get_noise_2d(cos(ang) * 60.0, sin(ang) * 60.0))
+
+
+func raw_height(isl: Dictionary, x: float, z: float) -> float:
+	var d := Vector2(x, z) - (isl.pos as Vector2)
+	var t := d.length() / shore_radius(isl, d.angle())
+	if t < 1.0:
+		return isl.h * (1.0 - t * t) * (0.7 + 0.3 * isl.noise.get_noise_2d(x, z))
+	return -8.0 * smoothstep(1.0, 1.6, t)
+
+
+func build_land(isl: Dictionary) -> void:
+	var cell: float = isl.r / 10.0
+	var corner: Vector2 = isl.pos - Vector2.ONE * 2.0 * isl.r
+	var grid := PackedFloat32Array()
+	grid.resize(GRID * GRID)
+	for j in GRID:
+		for i in GRID:
+			grid[j * GRID + i] = raw_height(isl, corner.x + i * cell, corner.y + j * cell)
+	isl.cell = cell
+	isl.grid = grid
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in GRID - 1:
+		for i in GRID - 1:
+			for o in [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]:
+				var gi: int = i + o[0]
+				var gj: int = j + o[1]
+				var y := grid[gj * GRID + gi]
+				st.set_color(SAND if y < 1.5 else GRASS if y < 0.6 * isl.h else ROCK)
+				st.add_vertex(Vector3(gi * cell, y, gj * cell))
+	st.generate_normals()
+	var mesh := st.commit()
+
+	var shape := CollisionShape3D.new()
+	shape.shape = mesh.create_trimesh_shape()
+	var body := StaticBody3D.new()
+	body.position = Vector3(corner.x, 0, corner.y)
+	body.add_child(shape)
+	Greybox.add(body, mesh, Color.WHITE).material_override.vertex_color_use_as_albedo = true
+	add_child(body)
+
+
+func build_pier(isl: Dictionary) -> void:
+	var size := Vector3(isl.pier_start.distance_to(isl.pier_end), PIER_TOP - PIER_BOTTOM, PIER_WIDTH)
+	var mid: Vector2 = (isl.pier_start + isl.pier_end) / 2.0
+	var box := BoxShape3D.new()
+	box.size = size
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	var body := StaticBody3D.new()
+	body.position = Vector3(mid.x, (PIER_TOP + PIER_BOTTOM) / 2.0, mid.y)
+	body.rotation.y = -isl.out.angle()
+	body.add_child(shape)
+	Greybox.add(body, Greybox.box(size), Color(0.40, 0.30, 0.20))
+	add_child(body)
+	Greybox.add(self, Greybox.cylinder(0.12, 0.4), Color(0.15, 0.15, 0.15), isl.bollard)
+
+
+# Same triangle split as the mesh, so feet match the visible ground.
+func ground_height(x: float, z: float) -> float:
+	for isl in islands:
+		var u: float = (x - isl.pos.x) / isl.cell + (GRID - 1) / 2.0
+		var v: float = (z - isl.pos.y) / isl.cell + (GRID - 1) / 2.0
+		if u < 0.0 or v < 0.0 or u >= GRID - 1 or v >= GRID - 1:
+			continue
+		var at := int(v) * GRID + int(u)
+		var h00: float = isl.grid[at]
+		var h10: float = isl.grid[at + 1]
+		var h01: float = isl.grid[at + GRID]
+		var h11: float = isl.grid[at + GRID + 1]
+		u -= int(u)
+		v -= int(v)
+		var h := h00 + u * (h10 - h00) + v * (h01 - h00)
+		if u + v > 1.0:
+			h = h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
+		return maxf(h, PIER_TOP) if on_pier(isl, Vector2(x, z)) else h
+	return NO_GROUND
+
+
+func on_pier(isl: Dictionary, p: Vector2) -> bool:
+	var rel: Vector2 = p - isl.pier_start
+	var along := rel.dot(isl.out)
+	return along >= 0.0 and along <= isl.pier_start.distance_to(isl.pier_end) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0
+
+
+# Vector3.INF if none is in range.
+func nearest_bollard(p: Vector3, max_dist: float) -> Vector3:
+	var found := Vector3.INF
+	for isl in islands:
+		var d := p.distance_to(isl.bollard)
+		if d <= max_dist:
+			max_dist = d
+			found = isl.bollard
+	return found
+
+
+# Alongside the first island's pier, bow pointing out to sea.
+func start_transform() -> Transform3D:
+	var isl: Dictionary = islands[0]
+	var out: Vector2 = isl.out
+	var at: Vector2 = isl.pier_end - out * 2.0 + Vector2(-out.y, out.x) * 2.3
+	return Transform3D(Basis.looking_at(Vector3(out.x, 0, out.y), Vector3.UP), Vector3(at.x, 0.2, at.y))
