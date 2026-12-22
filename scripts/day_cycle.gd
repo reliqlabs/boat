@@ -13,7 +13,7 @@ const AMBIENT := [Color(0.035, 0.045, 0.085), Color(0.12, 0.10, 0.20), Color(0.3
 const SUNLIGHT := [Color.BLACK, Color.BLACK, Color(0.55, 0.12, 0.05), Color(1.0, 0.45, 0.18), Color(1.0, 0.76, 0.50), Color(1.0, 0.96, 0.88)]
 
 var env := Environment.new()
-var dome := ProceduralSkyMaterial.new()
+var dome := ShaderMaterial.new()
 var sun := DirectionalLight3D.new()
 var moon := DirectionalLight3D.new()
 
@@ -28,8 +28,7 @@ static func sun_height(at_hour: float) -> float:
 
 
 func _ready() -> void:
-	dome.sun_angle_max = 25.0
-	dome.sky_curve = 0.12
+	dome.shader = preload("res://shaders/sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = dome
 	sky.process_mode = Sky.PROCESS_MODE_REALTIME
@@ -70,9 +69,10 @@ func _process(_delta: float) -> void:
 	moon.light_energy = 0.14 * smoothstep(0.0, -0.2, height)
 
 	var horizon := blend(HORIZON, height)
-	dome.sky_horizon_color = horizon
-	dome.sky_top_color = blend(ZENITH, height)
-	dome.ground_horizon_color = horizon
-	dome.ground_bottom_color = horizon.darkened(0.6)
+	dome.set_shader_parameter("horizon", horizon)
+	dome.set_shader_parameter("zenith", blend(ZENITH, height))
+	dome.set_shader_parameter("sunlight", sun.light_color)
+	dome.set_shader_parameter("to_sun", to_sun)
+	dome.set_shader_parameter("night", smoothstep(-0.02, -0.25, height))
 	env.fog_light_color = horizon
 	env.ambient_light_color = blend(AMBIENT, height)

@@ -5,7 +5,7 @@ class_name Flora
 const TREE_HEIGHT := 5.0
 const GRASS_HEIGHT := 0.55
 const TREES := 90  # tries per island
-const TUFTS := 2600
+const TUFTS := 2200
 const BARK := Color(0.33, 0.24, 0.16)
 
 static var _tree: ArrayMesh
@@ -52,58 +52,44 @@ static func material(grass: bool, height: float) -> ShaderMaterial:
 	return m
 
 
-static func corner(st: SurfaceTool, at: Vector3, normal: Vector3, color: Color, height: float, leaf: float) -> void:
-	st.set_normal(normal)
-	st.set_uv(Vector2(leaf, 0.0))
-	st.set_color(Color(color, clampf(at.y / height, 0.0, 1.0)))
-	st.add_vertex(at)
-
-
-static func add_part(st: SurfaceTool, mesh: PrimitiveMesh, offset: Vector3, color: Color, leaf: float) -> void:
-	var arrays := mesh.get_mesh_arrays()
-	for i in arrays[Mesh.ARRAY_INDEX]:
-		corner(st, arrays[Mesh.ARRAY_VERTEX][i] + offset, arrays[Mesh.ARRAY_NORMAL][i], color, TREE_HEIGHT, leaf)
-
-
 static func build_tree() -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var trunk := Greybox.cylinder(0.13, 3.2)
-	trunk.top_radius = 0.07
-	add_part(st, trunk, Vector3(0, 1.6, 0), BARK, 0.0)
-	for blob: Array in [[Vector3(0, 3.4, 0), 1.15], [Vector3(0.85, 2.9, 0.3), 0.8], [Vector3(-0.75, 3.0, -0.4), 0.85], [Vector3(0.1, 4.2, -0.15), 0.75], [Vector3(-0.1, 2.9, 0.85), 0.7]]:
-		var green := Color(0.22, 0.38, 0.18).lerp(Color(0.36, 0.48, 0.20), rng.randf())
-		add_part(st, Greybox.sphere(blob[1] * 0.9), blob[0], green, 0.6)
+	var b := Blocks.new(1)
+	# A brick has no joints to bend at, so stack two.
+	for part: Array in [[0.0, 1.7, 0.26], [1.6, 3.2, 0.19]]:
+		trunk(b, part[0], part[1], part[2])
+	for clump: Array in [[Vector3(0, 3.5, 0), 1.25], [Vector3(0.85, 2.95, 0.3), 0.85], [Vector3(-0.8, 3.05, -0.4), 0.9], [Vector3(0.1, 4.35, -0.15), 0.8], [Vector3(-0.1, 2.95, 0.9), 0.75]]:
+		var green := Color(0.20, 0.36, 0.16).lerp(Color(0.36, 0.48, 0.20), b.rng.randf())
+		leaf_block(b, clump[0], Vector3(1.25, 0.95, 1.25) * clump[1], green, 0.25)
 		# Loose leaves around each clump, the first thing to stir.
-		for i in 26:
-			var out := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
-			var at: Vector3 = blob[0] + out * blob[1] * rng.randf_range(0.85, 1.12)
-			var side := out.cross(Vector3.UP).normalized() * 0.16
-			var tip := (out + Vector3.UP * 0.4).normalized() * 0.34
-			for p: Vector3 in [at - side, at + side, at + tip]:
-				corner(st, p, out, green.lightened(rng.randf() * 0.2), TREE_HEIGHT, 1.0)
-	var mesh := st.commit()
-	mesh.surface_set_material(0, material(false, TREE_HEIGHT))
-	return mesh
+		for i in 16:
+			var out := Vector3(b.rng.randfn(), b.rng.randfn(), b.rng.randfn()).normalized()
+			leaf_block(b, clump[0] + out * clump[1] * b.rng.randf_range(0.7, 1.0), Vector3(0.34, 0.24, 0.30) * b.rng.randf_range(0.6, 1.3), green, 1.0)
+	return finish(b, false, TREE_HEIGHT)
+
+
+static func trunk(b: Blocks, from: float, to: float, thick: float) -> void:
+	b.uv = Vector2.ZERO
+	var half := Vector3(thick, 0.0, thick) / 2.0
+	var tall := to - from
+	b.add(Vector3(half.x * 2.0, tall, half.z * 2.0), Transform3D(Basis(Vector3.UP, from), Vector3(0, from + tall / 2.0, 0)), b.shade(BARK))
+
+
+static func leaf_block(b: Blocks, at: Vector3, size: Vector3, color: Color, rustle: float) -> void:
+	b.uv = Vector2(rustle, at.y / TREE_HEIGHT)
+	b.uv2 = Vector2(at.x, at.z)
+	b.lay(size, at, color, Basis(Vector3.UP, b.rng.randf() * TAU), 3.0)
 
 
 static func build_tuft() -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 14:
-		var root := Vector3(rng.randf_range(-0.45, 0.45), 0.0, rng.randf_range(-0.45, 0.45))
-		var side := Vector3.RIGHT.rotated(Vector3.UP, rng.randf() * TAU) * 0.035
-		var tall := GRASS_HEIGHT * rng.randf_range(0.6, 1.0)
-		var green := Color(0.34, 0.46, 0.20).lerp(Color(0.62, 0.60, 0.32), rng.randf())
-		# Two pieces per blade, so it can curve.
-		var mid := root + Vector3.UP * tall * 0.55
-		var tip := root + Vector3.UP * tall
-		for p: Vector3 in [root - side, root + side, mid - side * 0.7, root + side, mid + side * 0.7, mid - side * 0.7, mid - side * 0.7, mid + side * 0.7, tip]:
-			corner(st, p, Vector3.UP, green, GRASS_HEIGHT, 0.0)
-	var mesh := st.commit()
-	mesh.surface_set_material(0, material(true, GRASS_HEIGHT))
+	var b := Blocks.new(2)
+	for i in 9:
+		var tall := GRASS_HEIGHT * b.rng.randf_range(0.55, 1.0)
+		var at := Vector3(b.rng.randf_range(-0.45, 0.45), tall / 2.0, b.rng.randf_range(-0.45, 0.45))
+		b.add(Vector3(0.07, tall, 0.05), Transform3D(Basis(Vector3.UP, b.rng.randf() * TAU), at), b.shade(Color(0.34, 0.46, 0.20).lerp(Color(0.62, 0.60, 0.32), b.rng.randf())))
+	return finish(b, true, GRASS_HEIGHT)
+
+
+static func finish(b: Blocks, grass: bool, height: float) -> ArrayMesh:
+	var mesh := b.st.commit()
+	mesh.surface_set_material(0, material(grass, height))
 	return mesh

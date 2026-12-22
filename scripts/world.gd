@@ -10,14 +10,19 @@ const PIER_REACH := 16.0  # m beyond the shoreline
 const DOCK_REACH := 35.0  # the starting dock is longer, for the fleet
 const PIER_TOP := 1.0
 const PIER_BOTTOM := -3.0
-const SAND := Color(0.76, 0.70, 0.50)
-const GRASS := Color(0.33, 0.45, 0.27)
-const ROCK := Color(0.42, 0.42, 0.40)
+const BLOCK := 2.0  # m, of land
+const STEP := 0.25  # m, blocks stand at multiples of this
+const LAND_REACH := 1.35  # radii out to which the land is blocks; beyond, only the sea bed is left
+const SAND := Color(0.76, 0.68, 0.47)
+const GRASS := Color(0.31, 0.43, 0.24)
+const ROCK := Color(0.42, 0.41, 0.39)
+const TIMBER := [Color(0.42, 0.31, 0.21), Color(0.47, 0.36, 0.25), Color(0.38, 0.28, 0.19), Color(0.50, 0.42, 0.32)]
 
 static var instance: World
 
 # Sorted by distance from the origin; the first has the starting dock. Keys: pos (x, z), r, h, noise,
-# out (pier direction), shore (radius there), pier_start, pier_end, cell, grid.
+# out (pier direction), shore (radius there), pier_start, pier_end, cell and grid (the coarse sea bed),
+# across and tops (the land blocks).
 var islands := []
 
 
@@ -89,28 +94,61 @@ func build_land(isl: Dictionary) -> void:
 	isl.cell = cell
 	isl.grid = grid
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Hulls ground on this smooth version of the land.
+	var faces := PackedVector3Array()
 	for j in GRID - 1:
 		for i in GRID - 1:
 			for o in [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]:
-				var gi: int = i + o[0]
-				var gj: int = j + o[1]
-				var y := grid[gj * GRID + gi]
-				st.set_color(SAND if y < 1.5 else GRASS if y < 0.6 * isl.h else ROCK)
-				st.add_vertex(Vector3(gi * cell, y, gj * cell))
-	st.generate_normals()
-	var mesh := st.commit()
-
+				faces.append(Vector3((i + o[0]) * cell, grid[(j + o[1]) * GRID + i + o[0]], (j + o[1]) * cell))
+	var trimesh := ConcavePolygonShape3D.new()
+	trimesh.set_faces(faces)
 	var shape := CollisionShape3D.new()
-	shape.shape = mesh.create_trimesh_shape()
+	shape.shape = trimesh
 	var body := StaticBody3D.new()
 	body.position = Vector3(corner.x, 0, corner.y)
 	body.add_child(shape)
-	var paint: StandardMaterial3D = Greybox.add(body, mesh, Color.WHITE).material_override
-	paint.vertex_color_use_as_albedo = true
-	paint.vertex_color_is_srgb = true
 	add_child(body)
+	stack_blocks(isl)
+
+
+# What people see and walk on: square columns of sand, turf and rock.
+func stack_blocks(isl: Dictionary) -> void:
+	var across := 2 * ceili(isl.r * LAND_REACH / BLOCK)
+	var tops := PackedFloat32Array()
+	tops.resize(across * across)
+	var spots: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = isl.noise.seed
+	for j in across:
+		for i in across:
+			var x: float = isl.pos.x + (i + 0.5 - across / 2.0) * BLOCK
+			var z: float = isl.pos.y + (j + 0.5 - across / 2.0) * BLOCK
+			var top := snappedf(raw_height(isl, x, z), STEP)
+			tops[j * across + i] = top
+			if top < -4.0:
+				continue
+			var skew := Basis(Vector3.UP, rng.randfn() * 0.035).scaled(Vector3(rng.randf_range(1.0, 1.06), 1.0, rng.randf_range(1.0, 1.06)))
+			spots.append(Transform3D(skew, Vector3(x, top, z)))
+			var tone := rng.randf_range(-0.12, 0.12)
+			var color := SAND if top < 1.5 else GRASS if top < 0.6 * isl.h else ROCK
+			colors.append(color.lightened(tone) if tone > 0.0 else color.darkened(-tone))
+	isl.across = across
+	isl.tops = tops
+	var column := Blocks.new()
+	column.add(Vector3(BLOCK, 6.0, BLOCK), Transform3D(Basis.IDENTITY, Vector3.DOWN * 3.0), Color.WHITE)
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
+	multi.mesh = column.st.commit()
+	multi.instance_count = spots.size()
+	for i in spots.size():
+		multi.set_instance_transform(i, spots[i])
+		multi.set_instance_color(i, colors[i])
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = multi
+	node.material_override = Blocks.paint()
+	add_child(node)
 
 
 func build_pier(isl: Dictionary) -> void:
@@ -124,16 +162,23 @@ func build_pier(isl: Dictionary) -> void:
 	body.position = Vector3(mid.x, (PIER_TOP + PIER_BOTTOM) / 2.0, mid.y)
 	body.rotation.y = -isl.out.angle()
 	body.add_child(shape)
-	Greybox.add(body, Greybox.box(size), Color(0.40, 0.30, 0.20))
 	add_child(body)
-	var across := Vector2(-isl.out.y, isl.out.x) * (PIER_WIDTH / 2.0 - 0.15)
-	for i in range(1, int(size.x / 5.0) + 1):
-		for side in [-1.0, 1.0]:
-			var at: Vector2 = isl.pier_end - isl.out * (i * 5.0 - 4.5) + across * side
-			Greybox.add(self, Greybox.cylinder(0.1, 0.35), Color(0.15, 0.15, 0.15), Vector3(at.x, PIER_TOP + 0.17, at.y))
+	# Planks across, a beam under each edge, and posts to tie up to.
+	var b := Blocks.new(isl.noise.seed)
+	var top := PIER_TOP - body.position.y
+	var x := -size.x / 2.0
+	while x < size.x / 2.0:
+		var wide := b.rng.randf_range(0.26, 0.42)
+		b.lay(Vector3(wide * 0.94, 0.08, PIER_WIDTH + b.rng.randf_range(-0.05, 0.22)), Vector3(x + wide / 2.0, top - 0.05, 0), b.pick(TIMBER))
+		x += wide
+	for side in [-1.0, 1.0]:
+		b.lay(Vector3(size.x, 0.22, 0.2), Vector3(0, top - 0.22, side * (PIER_WIDTH / 2.0 - 0.25)), TIMBER[2], Basis.IDENTITY, 0.0)
+		for i in range(1, int(size.x / 5.0) + 1):
+			b.lay(Vector3(0.24, size.y + 0.4, 0.24), Vector3(size.x / 2.0 - (i * 5.0 - 4.5), 0.2, side * (PIER_WIDTH / 2.0 - 0.12)), TIMBER[2])
+	b.build(body)
 
 
-# Same triangle split as the mesh, so feet match the visible ground.
+# The top of the land block, plank or sea bed at a point.
 func ground_height(x: float, z: float) -> float:
 	var ground := NO_GROUND
 	for isl in islands:
@@ -143,6 +188,9 @@ func ground_height(x: float, z: float) -> float:
 		var v: float = (z - isl.pos.y) / isl.cell + (GRID - 1) / 2.0
 		if u < 0.0 or v < 0.0 or u >= GRID - 1 or v >= GRID - 1:
 			continue
+		var column := Vector2i(floori((x - isl.pos.x) / BLOCK) + isl.across / 2, floori((z - isl.pos.y) / BLOCK) + isl.across / 2)
+		if column.x >= 0 and column.y >= 0 and column.x < isl.across and column.y < isl.across:
+			return maxf(isl.tops[column.y * isl.across + column.x], ground)
 		var at := int(v) * GRID + int(u)
 		var h00: float = isl.grid[at]
 		var h10: float = isl.grid[at + 1]

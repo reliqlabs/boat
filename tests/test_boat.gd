@@ -21,10 +21,11 @@ func _ready() -> void:
 	await stalls_head_to_wind()
 	crouching_lowers_weight()
 	await four_always_capsize_the_pram()
-	await crowd_at_the_rail_only_heels_the_cutter()
+	await crowd_at_the_rail_only_heels_the_schooner()
 	await sails_raised_at_the_mooring_capsize()
 	await fire_sinks_the_boat()
 	await jumping_rocks_small_boats()
+	await crew_to_windward_flattens_every_rig()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -36,6 +37,11 @@ func launch(wind: Vector3, kind := Fleet.DINGHY) -> void:
 	boat = Boat.new(kind)
 	boat.position.y = 0.3
 	add_child(boat)
+
+
+func hoist_all() -> void:
+	boat.hoists.fill(1.0)
+	boat.hoist_targets.fill(1.0)
 
 
 # Steps the simulation, stopping early once done() is true.
@@ -86,12 +92,11 @@ func crew_on_one_side_sinks() -> void:
 
 func reaches_under_sail() -> void:
 	launch(Vector3(6, 0, 0))
-	boat.main_trim = deg_to_rad(45)
-	boat.jib_side = 1
-	boat.jib_trim = deg_to_rad(40)
+	boat.trims[0] = deg_to_rad(45)
+	boat.sides[1] = 1
+	boat.trims[1] = deg_to_rad(40)
 	boat.stations["tiller"] = 1
-	boat.hoist = 1.0
-	boat.hoist_target = 1.0
+	hoist_all()
 	for z in [0.3, 0.9]:
 		boat.extra_loads.append([Vector3(-0.6, 0.3, z), CREW])
 	var top := [-INF]
@@ -104,12 +109,11 @@ func reaches_under_sail() -> void:
 
 func stalls_head_to_wind() -> void:
 	launch(Vector3(0, 0, 6))
-	boat.main_trim = deg_to_rad(5)
-	boat.jib_side = 1
-	boat.jib_trim = deg_to_rad(10)
+	boat.trims[0] = deg_to_rad(5)
+	boat.sides[1] = 1
+	boat.trims[1] = deg_to_rad(10)
 	boat.stations["tiller"] = 1
-	boat.hoist = 1.0
-	boat.hoist_target = 1.0
+	hoist_all()
 	var top := [-INF]
 	await run(8.0, func() -> bool:
 		top[0] = maxf(top[0], forward_speed())
@@ -150,12 +154,12 @@ func four_always_capsize_the_pram() -> void:
 	check(roll_deg() < 5.0 and boat.bilge < 20.0, "two crouching people are fine in the pram, roll %.1f bilge %.1f" % [roll_deg(), boat.bilge])
 
 
-func crowd_at_the_rail_only_heels_the_cutter() -> void:
-	launch(Vector3.ZERO, Fleet.CUTTER)
+func crowd_at_the_rail_only_heels_the_schooner() -> void:
+	launch(Vector3.ZERO, Fleet.SCHOONER)
 	for i in 12:
 		boat.extra_loads.append([Vector3(1.4, boat.deck.floor_y + 0.9, -2.0 + 0.4 * i), CREW])
 	await run(20.0)
-	check(roll_deg() > 2.0 and roll_deg() < 15.0 and boat.bilge == 0.0, "twelve at the rail heel the cutter %.1f deg" % roll_deg())
+	check(roll_deg() > 2.0 and roll_deg() < 15.0 and boat.bilge == 0.0, "twelve at the rail heel the schooner %.1f deg" % roll_deg())
 
 
 func sails_raised_at_the_mooring_capsize() -> void:
@@ -164,7 +168,8 @@ func sails_raised_at_the_mooring_capsize() -> void:
 		boat.moored = true
 		for z in [-1.1, 1.1]:
 			boat.lines.append([Vector3(0, boat.deck.gunwale_y, z), Vector3(-1.2, 1.0, z), 1.7])
-		boat.hoist_target = hoist
+		if hoist > 0.0:
+			boat.hoist_targets.fill(1.0)
 		await run(20.0, capsized)
 		if hoist == 0.0:
 			check(roll_deg() < 5.0 and boat.bilge == 0.0, "sails down, the moored boat lies quiet, roll %.1f" % roll_deg())
@@ -184,7 +189,7 @@ func fire_sinks_the_boat() -> void:
 # A person landing 0.3 m off centre after a jump off the dock.
 func jumping_rocks_small_boats() -> void:
 	var rolls := {}
-	for kind in [Fleet.PRAM, Fleet.DINGHY, Fleet.CUTTER]:
+	for kind in [Fleet.PRAM, Fleet.DINGHY, Fleet.SCHOONER]:
 		launch(Vector3.ZERO, kind)
 		await run(5.0)
 		boat.extra_loads.append([Vector3(0.3, boat.deck.floor_y + 0.9, 0.0), CREW])
@@ -196,4 +201,32 @@ func jumping_rocks_small_boats() -> void:
 		rolls[kind] = worst[0]
 	check(rolls[Fleet.PRAM] > 60.0, "a hard landing rolls the pram over, %.0f deg" % rolls[Fleet.PRAM])
 	check(rolls[Fleet.DINGHY] > 8.0 and rolls[Fleet.DINGHY] < 60.0, "the dinghy lurches but stays up, %.0f deg" % rolls[Fleet.DINGHY])
-	check(rolls[Fleet.CUTTER] < 3.0, "the cutter hardly notices, %.1f deg" % rolls[Fleet.CUTTER])
+	check(rolls[Fleet.SCHOONER] < 3.0, "the schooner hardly notices, %.1f deg" % rolls[Fleet.SCHOONER])
+
+
+# On a beam reach under full sail, weight to windward must stand every boat up straighter.
+func crew_to_windward_flattens_every_rig() -> void:
+	for kind in [Fleet.DINGHY, Fleet.KETCH, Fleet.SCHOONER]:
+		var heel := []
+		for side in [0.0, -0.5]:
+			launch(Vector3(6, 0, 0), kind)
+			hoist_all()
+			for i in boat.trims.size():
+				boat.trims[i] = deg_to_rad(45)
+				if boat.is_headsail(i):
+					boat.sides[i] = 1
+			for i in [2, 6, 10][kind - 1]:
+				boat.extra_loads.append([Vector3(side * boat.deck.half_width, boat.deck.floor_y + 0.45, 0.3 * i - 0.5), CREW])
+			var sum := [0.0, 0]
+			await run(20.0, func() -> bool:
+				# A steady helmsman.
+				var f := -boat.global_basis.z
+				boat.stations["tiller"] = 1
+				boat.rudder = clampf(Vector2(f.x, f.z).angle_to(Vector2(0, -1)) * 1.5, -0.6, 0.6)
+				sum[0] += rad_to_deg(atan2(-boat.global_basis.x.y, boat.global_basis.y.y))
+				sum[1] += 1
+				return boat.sunk)
+			heel.append(sum[0] / sum[1])
+			check(not boat.sunk, "the %s stays up in force 4" % boat.spec.name)
+		check(heel[0] > 1.0 and heel[1] < heel[0] - 1.0, "%s: heel %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])
+		print("%s heel in 6 m/s: %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])

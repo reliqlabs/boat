@@ -250,16 +250,22 @@ func land_aboard(id: int, it: Dictionary, b: Boat, l: Vector3) -> void:
 func build(kind: int, kg: float) -> Node3D:
 	var node := Node3D.new()
 	add_child(node)
+	var b := Blocks.new(kind + 1)
 	match kind:
 		ROD:
-			Greybox.add(node, Greybox.box(Vector3(0.03, 0.03, 1.6)), Color(0.35, 0.22, 0.12), Vector3(0, 0.02, -0.5))
+			b.lay(Vector3(0.045, 0.045, 0.8), Vector3(0, 0.02, -0.1), Color(0.35, 0.22, 0.12))
+			b.lay(Vector3(0.03, 0.03, 0.9), Vector3(0, 0.03, -0.9), Color(0.48, 0.34, 0.18))
+			b.lay(Vector3(0.08, 0.09, 0.09), Vector3(0, -0.03, 0.1), Color(0.3, 0.3, 0.32))
 		BUCKET:
-			var tub := Greybox.cylinder(0.12, 0.25)
-			tub.top_radius = 0.16
-			Greybox.add(node, tub, Color(0.45, 0.47, 0.50), Vector3(0, 0.125, 0))
+			var tin := Color(0.47, 0.49, 0.52)
+			for turn in 4:
+				var facing := Basis(Vector3.UP, turn * PI / 2.0)
+				b.lay(Vector3(0.27, 0.26, 0.025), facing * Vector3(0, 0.13, 0.13), tin, facing)
+			b.lay(Vector3(0.25, 0.02, 0.25), Vector3(0, 0.02, 0), tin.darkened(0.3))
 		LANTERN:
-			Greybox.add(node, Greybox.box(Vector3(0.16, 0.05, 0.16)), Color(0.15, 0.15, 0.15), Vector3(0, 0.025, 0))
-			Greybox.add(node, Greybox.box(Vector3(0.16, 0.05, 0.16)), Color(0.15, 0.15, 0.15), Vector3(0, 0.275, 0))
+			for y in [0.025, 0.275]:
+				b.lay(Vector3(0.17, 0.05, 0.17), Vector3(0, y, 0), Color(0.15, 0.15, 0.15))
+			b.lay(Vector3(0.05, 0.05, 0.05), Vector3(0, 0.32, 0), Color(0.15, 0.15, 0.15))
 			var glass := Greybox.add(node, Greybox.box(Vector3(0.11, 0.2, 0.11)), Color(1.0, 0.75, 0.35), Vector3(0, 0.15, 0))
 			glass.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			var light := OmniLight3D.new()
@@ -270,7 +276,11 @@ func build(kind: int, kg: float) -> Node3D:
 			node.add_child(light)
 		_:
 			var long := Fish.length(kg)
-			Greybox.add(node, Greybox.box(Vector3(long, long * 0.2, long * 0.2)), FISH_COLORS[kind], Vector3(0, long * 0.1, 0))
+			var skin: Color = FISH_COLORS[kind]
+			b.lay(Vector3(long * 0.7, long * 0.2, long * 0.14), Vector3(-long * 0.1, long * 0.1, 0), skin)
+			b.lay(Vector3(long * 0.16, long * 0.24, long * 0.05), Vector3(long * 0.36, long * 0.12, 0), skin.darkened(0.2))
+			b.lay(Vector3(long * 0.05, long * 0.05, long * 0.16), Vector3(-long * 0.36, long * 0.14, 0), Color(0.05, 0.05, 0.05))
+	b.build(node)
 	return node
 
 

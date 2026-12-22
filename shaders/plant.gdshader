@@ -2,19 +2,23 @@ shader_type spatial;
 render_mode world_vertex_coords, cull_disabled;
 
 // Bends trees and grass by the land signs of the Beaufort scale.
-// Vertex colour alpha is flexibility, 0 at the root to 1 at the tip. UV.x is 1 on leaves.
+// Trunks and blades bend with height. Leaf blocks move whole: UV.x is how much
+// they rustle, UV.y their height and UV2 their place, so every corner of a block gets the same push.
 uniform bool grass = false;
 uniform float height = 5.0; // m, of the unscaled plant
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
+	bool leaf = UV.x > 0.0;
+	vec3 at = leaf ? (MODEL_MATRIX * vec4(UV2.x, UV.y * height, UV2.y, 1.0)).xyz : VERTEX;
+	float reach = leaf ? UV.y : clamp((VERTEX.y - root.y) / (height * length(MODEL_MATRIX[1].xyz)), 0.0, 1.0);
 	float phase = dot(root.xz, vec2(0.37, 0.53));
 	float speed = wind.z;
 	float t = wind.w;
 	vec3 down = vec3(wind.x, 0.0, wind.y);
 	vec3 across = vec3(-wind.y, 0.0, wind.x);
-	float flex = COLOR.a * COLOR.a * height;
+	float flex = reach * reach * height;
 	vec3 push;
 	if (grass) {
 		// Stirs in a light breeze, lies over in a strong one, with gusts running through it.
@@ -26,10 +30,10 @@ void vertex() {
 		float sway = smoothstep(6.5, 17.0, speed) * (0.16 + 0.07 * sin(t * 1.3 + phase));
 		push = down * sway * flex;
 		// Force 4 up: branches move, each on its own beat.
-		float limb = dot(VERTEX, vec3(1.1, 0.7, 1.3));
+		float limb = dot(at, vec3(1.1, 0.7, 1.3));
 		push += (down * sin(t * 2.6 + limb) + across * sin(t * 2.1 + limb * 1.7)) * smoothstep(3.5, 12.0, speed) * 0.05 * flex;
 		// Force 2 up: leaves rustle.
-		vec3 quiver = vec3(sin(t * 11.0 + VERTEX.x * 9.0), sin(t * 13.0 + VERTEX.z * 8.0), sin(t * 9.0 + VERTEX.y * 10.0));
+		vec3 quiver = vec3(sin(t * 11.0 + at.x * 9.0), sin(t * 13.0 + at.z * 8.0), sin(t * 9.0 + at.y * 10.0));
 		push += quiver * UV.x * smoothstep(1.2, 9.0, speed) * 0.09;
 	}
 	VERTEX += push;

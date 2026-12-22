@@ -1,7 +1,11 @@
 shader_type spatial;
-render_mode cull_disabled;
+render_mode world_vertex_coords;
 
-// The same sum of sines as Sea.height(), so the drawn surface matches the physics.
+// The sea is a field of blocks. Each rides the same sum of sines as Sea.height() at its centre and
+// tips with the slope there. The foam version draws the small white blocks of breaking crests.
+uniform bool foam = false;
+uniform float block = 1.0; // m
+uniform vec4 finer = vec4(0.0); // centre x, z and half-width of the finer patch inside this one
 uniform float wave_scale;
 uniform vec4 wave_a[4]; // dir.x, dir.z, k, amplitude
 uniform vec4 wave_b[4]; // omega, phase
@@ -9,10 +13,9 @@ uniform float breeze; // mean wind speed, m/s
 uniform vec2 harbour;
 uniform vec3 shelter; // Sea.HARBOUR
 uniform vec3 albedo : source_color;
-uniform bool distant = false; // the flat sheet that carries the sea to the horizon
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
-// Hulls are cut out of the surface, or the sea would show inside their cockpits.
+// Hulls are cut out of the sea, or it would show inside their cockpits.
 const int MAX_BOATS = 8;
 uniform int boat_count = 0;
 uniform mat4 boat_inverse[MAX_BOATS];
@@ -20,22 +23,7 @@ uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale height
 uniform vec2 profile[6]; // Deck.PROFILE
 
 varying vec3 world;
-
-// Share of the open sea's waves that reach a point, as in Sea.shelter().
-float open_sea(vec2 at) {
-	return mix(shelter.z, 1.0, smoothstep(shelter.x, shelter.y, distance(at, harbour)));
-}
-
-// Height, then slope along x and z, all before wave_scale.
-vec3 waves(vec2 at) {
-	vec3 sum = vec3(0.0);
-	for (int i = 0; i < 4; i++) {
-		float phase = wave_a[i].z * dot(wave_a[i].xy, at) - wave_b[i].x * wind.w + wave_b[i].y;
-		sum.x += wave_a[i].w * sin(phase);
-		sum.yz += wave_a[i].w * wave_a[i].z * cos(phase) * wave_a[i].xy;
-	}
-	return sum;
-}
+varying flat vec3 tint;
 
 float hash(vec2 p) {
 	p = fract(p * vec2(0.1031, 0.1030));
@@ -50,12 +38,72 @@ float noise(vec2 p) {
 	return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x), mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0, 1.0)), f.x), f.y);
 }
 
-void vertex() {
-	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	if (!distant) {
-		world.y = waves(world.xz).x * wave_scale * open_sea(world.xz);
-		VERTEX.y = world.y;
+// Share of the open sea's waves that reach a point, as in Sea.shelter().
+float open_sea(vec2 at) {
+	return mix(shelter.z, 1.0, smoothstep(shelter.x, shelter.y, distance(at, harbour)));
+}
+
+// Height, then slope along x and z, before wave_scale. Blocks too big to show a wave leave it out.
+vec3 waves(vec2 at) {
+	vec3 sum = vec3(0.0);
+	for (int i = 0; i < 4; i++) {
+		float phase = wave_a[i].z * dot(wave_a[i].xy, at) - wave_b[i].x * wind.w + wave_b[i].y;
+		float seen = 1.0 - smoothstep(0.35, 0.8, block * wave_a[i].z / TAU);
+		sum.x += seen * wave_a[i].w * sin(phase);
+		sum.yz += seen * wave_a[i].w * wave_a[i].z * cos(phase) * wave_a[i].xy;
 	}
+	return sum;
+}
+
+// How hard the sea breaks at a point, 0 to 1: a few crests at force 3, many at 5, most at 7.
+float breaking(vec2 at, float crest, float open) {
+	vec2 down = wave_a[0].xy; // never turns, so the pattern can drift along it
+	vec2 p = vec2(dot(at, down) - 4.0 * wind.w, dot(at, vec2(-down.y, down.x)));
+	float steep = crest / 0.58 + 0.9 * (noise(p * vec2(0.8, 0.33)) - 0.5) + 0.5 * (noise(p * vec2(2.2, 1.1)) - 0.5);
+	float limit = 2.15 * exp(-breeze / 9.7) + 0.7 * (1.0 - open);
+	// From force 6, foam also blows into streaks along the wind.
+	float streak = smoothstep(0.72, 0.86, noise(p * vec2(0.07, 1.1))) * smoothstep(10.5, 16.0, breeze) * 0.7;
+	return max(smoothstep(limit, limit + 0.22, steep), streak);
+}
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec2 cell = floor(origin.xz / block);
+	vec2 centre = origin.xz;
+	vec3 local = VERTEX - origin;
+	if (foam) {
+		float id = float(INSTANCE_ID % 2);
+		centre += (vec2(hash(cell + 17.0 * id), hash(cell.yx + 31.0 + 11.0 * id)) - 0.5) * block;
+	}
+	float open = open_sea(centre);
+	vec3 wave = waves(centre);
+	vec3 up = NORMAL;
+	float lift = wave.x * wave_scale * open;
+	vec2 slope = wave.yz * wave_scale * open;
+	if (foam) {
+		float size = breaking(centre, wave.x, open);
+		local *= size * mix(0.6, 1.2, hash(cell + 5.0));
+		lift += block * 0.05 * size;
+		tint = vec3(0.80, 0.86, 0.88) * mix(0.88, 1.08, hash(cell + 9.0));
+	} else {
+		// A little chop of its own keeps every block distinct from force 1 up.
+		float chop = smoothstep(0.5, 7.0, breeze) * smoothstep(9.0, 1.0, block);
+		float own = hash(cell) * TAU;
+		slope += vec2(sin(wind.w * 1.9 + own), cos(wind.w * 1.6 + own * 1.7)) * 0.09 * chop;
+		lift += sin(wind.w * 1.4 + own * 2.3) * 0.02 * chop;
+		float light = mix(0.82, 1.22, hash(cell + 3.0)) + 0.35 * wave.x * wave_scale * open;
+		tint = albedo * light;
+	}
+	VERTEX = vec3(centre.x, origin.y + lift, centre.y) + local;
+	VERTEX.y += dot(local.xz, slope) * 0.8;
+	if (up.y > 0.5) {
+		NORMAL = normalize(vec3(-slope.x, 1.0, -slope.y));
+	}
+	bool covered = finer.z > 0.0 && max(abs(origin.x - finer.x), abs(origin.z - finer.y)) < finer.z;
+	if (covered) {
+		VERTEX = vec3(centre.x, -50.0, centre.y);
+	}
+	world = VERTEX;
 }
 
 void fragment() {
@@ -63,7 +111,7 @@ void fragment() {
 		vec3 p = (boat_inverse[n] * vec4(world, 1.0)).xyz;
 		float z = p.z / hull[n].x;
 		float x = abs(p.x) / hull[n].y;
-		if (abs(z) > 0.99 || x > 1.0 || p.y > hull[n].z || p.y < -1.5) {
+		if (abs(z) > 0.99 || x > 1.0 || p.y > hull[n].z || p.y < -4.0) {
 			continue;
 		}
 		for (int i = 1; i < 6; i++) {
@@ -76,34 +124,7 @@ void fragment() {
 			}
 		}
 	}
-
-	vec3 wave = waves(world.xz);
-	float open = open_sea(world.xz);
-	float away = distance(world, CAMERA_POSITION_WORLD);
-	// Foam and ripples drift downwind. The prevailing direction never turns, so neither do they.
-	vec2 down = wave_a[0].xy;
-	vec2 at = vec2(dot(world.xz, down) - 4.0 * wind.w, dot(world.xz, vec2(-down.y, down.x)));
-
-	// Glassy in a calm, rippled from force 1 up.
-	float chop = smoothstep(0.5, 7.0, breeze) * 0.5 * (1.0 - smoothstep(15.0, 90.0, away));
-	vec2 r = at * vec2(2.2, 1.1);
-	vec2 ripple = vec2(noise(r + vec2(0.3, 0.0)) - noise(r - vec2(0.3, 0.0)), noise(r + vec2(0.0, 0.3)) - noise(r - vec2(0.0, 0.3))) * chop;
-	vec2 slope = wave.yz * wave_scale * open + ripple;
-	vec3 up = normalize(vec3(-slope.x, 1.0, -slope.y));
-	NORMAL = normalize((VIEW_MATRIX * vec4(up, 0.0)).xyz) * (FRONT_FACING ? 1.0 : -1.0);
-
-	// Whitecaps: crests break first and more of them break as it blows harder. A few at force 3,
-	// many at 5, foam everywhere at 7.
-	float steep = wave.x / 0.58 + 0.9 * (noise(at * vec2(0.8, 0.33)) - 0.5) + 0.5 * (noise(at * vec2(2.2, 1.1)) - 0.5);
-	float limit = 2.15 * exp(-breeze / 9.7) + 0.7 * (1.0 - open);
-	float foam = smoothstep(limit, limit + 0.08, steep) * (1.0 - smoothstep(300.0, 900.0, away));
-	// Foam blows into streaks along the wind from force 6.
-	float streak = smoothstep(0.70, 0.85, noise(at * vec2(0.07, 1.5))) * smoothstep(10.5, 16.0, breeze) * 0.6 * (1.0 - smoothstep(60.0, 250.0, away));
-	foam = max(foam, streak);
-	// Up close, foam is lace, not paint.
-	float lace = smoothstep(0.30, 0.62, noise(at * vec2(4.5, 2.6)) * 0.6 + noise(at * vec2(11.0, 7.0)) * 0.4);
-	foam *= mix(lace, 1.0, smoothstep(12.0, 70.0, away));
-
-	ALBEDO = mix(albedo, vec3(0.80, 0.86, 0.88), foam);
-	ROUGHNESS = mix(mix(0.05, 0.32, smoothstep(0.5, 5.0, breeze)), 1.0, foam);
+	ALBEDO = tint;
+	SPECULAR = 0.3; // or glare on a tipped block passes for foam
+	ROUGHNESS = foam ? 1.0 : mix(0.08, 0.34, smoothstep(0.5, 5.0, breeze));
 }

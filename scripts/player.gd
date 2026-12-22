@@ -4,6 +4,7 @@ enum { WORLD, ABOARD, CLIMB, DEAD }
 const MASS := 75.0
 const WALK := 2.5
 const CREEP := 1.2  # crouching and walking on the bottom
+const STEP_UP := 5.0  # m/s
 const JUMP := 3.2  # m/s, about half a metre up
 const WADE_DEPTH := 1.2
 const FLOAT_DEPTH := 1.35  # feet below the surface on falling in
@@ -56,7 +57,6 @@ var note_t := 0.0
 var fishing := Fishing.new(self)
 
 var body: MeshInstance3D
-var capsule := CapsuleMesh.new()
 var label := Label3D.new()
 var float_mesh: MeshInstance3D  # the bobber
 var camera: Camera3D
@@ -89,11 +89,10 @@ static func caller(node: Node) -> Player:
 
 
 func _ready() -> void:
-	capsule.radius = 0.25
-	body = Greybox.add(self, capsule, Color.from_hsv(fmod(peer * 0.618034, 1.0), 0.6, 0.8))
+	body = build_body()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
-	float_mesh = Greybox.add(self, Greybox.sphere(0.12), Color(0.9, 0.2, 0.1))
+	float_mesh = Greybox.add(self, Greybox.box(Vector3(0.16, 0.16, 0.16)), Color(0.9, 0.2, 0.1))
 	float_mesh.top_level = true
 	if not is_multiplayer_authority():
 		return
@@ -107,6 +106,18 @@ func _ready() -> void:
 	display_name = Net.steam.getPersonaName() if Net.steam else "Player %s" % name
 	respawn()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func build_body() -> MeshInstance3D:
+	var b := Blocks.new(peer)
+	var coat := Color.from_hsv(fmod(peer * 0.618034, 1.0), 0.6, 0.75)
+	for side in [-1.0, 1.0]:
+		b.lay(Vector3(0.17, 0.72, 0.19), Vector3(side * 0.11, 0.36, 0), Color(0.20, 0.22, 0.28))
+		b.lay(Vector3(0.13, 0.6, 0.15), Vector3(side * 0.3, 1.05, -0.03), coat.darkened(0.15))
+	b.lay(Vector3(0.44, 0.62, 0.26), Vector3(0, 1.04, 0), coat)
+	b.lay(Vector3(0.27, 0.28, 0.27), Vector3(0, 1.52, 0), Color(0.78, 0.60, 0.46))
+	b.lay(Vector3(0.33, 0.09, 0.36), Vector3(0, 1.68, -0.03), coat.darkened(0.45))
+	return b.build(self)
 
 
 # On the starting dock, facing the boats.
@@ -138,6 +149,16 @@ func eye_height() -> float:
 	return 0.9 if crouch else 1.6
 
 
+# Where the player looks from and to. Taken from the simulated state, because the camera only moves once per
+# drawn frame and the outcome must not depend on the frame rate.
+func eye() -> Vector3:
+	return feet() + Vector3.UP * eye_height()
+
+
+func look_dir() -> Vector3:
+	return Vector3.FORWARD.rotated(Vector3.RIGHT, pitch).rotated(Vector3.UP, heading())
+
+
 func heading() -> float:
 	return yaw + (boat.global_rotation.y if is_on_boat() else 0.0)
 
@@ -158,12 +179,9 @@ func _process(delta: float) -> void:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch
 		return
-	var height := 1.0 if crouch else 1.7
-	if capsule.height != height:
-		capsule.height = height
-	body.position.y = height / 2.0
+	body.scale.y = 0.6 if crouch else 1.0
 	body.visible = state != DEAD
-	label.position.y = height + 0.3
+	label.position.y = body.scale.y * 1.7 + 0.3
 	label.text = display_name
 
 
@@ -224,7 +242,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE:
 				jump()
 			KEY_G:
-				Items.instance.throw_held.rpc_id(1, -camera.global_basis.z)
+				Items.instance.throw_held.rpc_id(1, look_dir())
 			KEY_Q:
 				Items.instance.put_down.rpc_id(1)
 
@@ -276,8 +294,8 @@ func knock(v: Vector2) -> void:
 
 # Smallest angle from the view direction wins. INF if out of range or out of view.
 func aim_angle(target: Vector3) -> float:
-	var to := target - camera.global_position
-	var angle := to.angle_to(-camera.global_basis.z)
+	var to := target - eye()
+	var angle := to.angle_to(look_dir())
 	return angle if to.length() <= AIM_RANGE and angle <= AIM_CONE else INF
 
 
@@ -294,7 +312,7 @@ func pick_target() -> void:
 			if angle < nearest:
 				nearest = angle
 				aim = station
-				prompt = station_prompt(station)
+				prompt = boat.post_prompt(station)
 	if Items.instance.held_by(peer):
 		return
 	var here := feet()
@@ -311,24 +329,6 @@ func pick_target() -> void:
 			prompt = "E: pick up %s" % Items.title(it)
 
 
-func station_prompt(station: String) -> String:
-	match station:
-		"tiller":
-			return "E: take the tiller"
-		"main":
-			return "E: take the mainsheet"
-		"jib_p":
-			return "E: take the port jib sheet"
-		"jib_s":
-			return "E: take the starboard jib sheet"
-		"board":
-			return "E: raise centerboard" if boat.board > 0.5 else "E: lower centerboard"
-		"halyard":
-			return "E: lower the sails" if boat.hoist > 0.5 else "E: raise the sails"
-		_:
-			return "E: cast off" if boat.moored else "E: moor"
-
-
 func work_station(station: String) -> void:
 	var at: Vector2 = boat.places[station]
 	pos = Vector3(at.x, boat.deck.floor_y, at.y)
@@ -338,8 +338,10 @@ func work_station(station: String) -> void:
 	if station == "tiller":
 		v = float(key(KEY_D)) - float(key(KEY_A))
 		prompt = "A/D: tiller  E: let go"
-	elif v > 0.0 and boat.jib_side == {"jib_p": 1, "jib_s": -1}.get(station, 2):
-		prompt = "The other jib sheet is still cleated"
+	else:
+		var index := station.get_slice(":", 1).to_int()
+		if v > 0.0 and boat.is_headsail(index) and boat.sides[index] == (1 if station.begins_with("port") else -1):
+			prompt = "The other %s sheet is still cleated" % boat.spec.sails[index].name
 	boat.station_axis_in.rpc_id(1, station, v)
 
 
@@ -445,7 +447,8 @@ func tick_world(dt: float) -> void:
 	var ground := World.instance.ground_height(pos.x, pos.z)
 	var water: float = Sea.height(pos.x, pos.z)
 	if pos.y <= ground:
-		pos.y = ground
+		# Up a step without a jolt.
+		pos.y = move_toward(pos.y, ground, STEP_UP * dt) if ground - pos.y < 1.5 else ground
 		vy = 0.0
 		jumped = false
 	# The slack keeps a sinking player in the water while a wave drops away.

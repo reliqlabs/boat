@@ -61,7 +61,7 @@ func tick(dt: float) -> void:
 		WAITING:
 			wait_t -= dt
 			float_bobber(0.0)
-			if angler.camera.global_position.distance_to(angler.bobber) > LEASH:
+			if angler.eye().distance_to(angler.bobber) > LEASH:
 				stop()
 			elif wait_t <= 0.0:
 				state = BITE
@@ -78,7 +78,7 @@ func tick(dt: float) -> void:
 
 
 func cast_line() -> void:
-	var at := angler.camera.global_position + Vector3.FORWARD.rotated(Vector3.UP, angler.heading()) * lerpf(CAST_MIN, CAST_MAX, charge)
+	var at := angler.eye() + Vector3.FORWARD.rotated(Vector3.UP, angler.heading()) * lerpf(CAST_MIN, CAST_MAX, charge)
 	if World.instance.ground_height(at.x, at.z) > Sea.height(at.x, at.z) - 0.3:
 		stop()
 		return
@@ -102,7 +102,7 @@ func hook() -> void:
 	mass = lerpf(kind.min, kind.max, randf() * randf())
 	pull = kind.pull * lerpf(0.6, 1.0, inverse_lerp(kind.min, kind.max, mass))
 	stamina = kind.stamina * randf_range(0.7, 1.3)
-	var line := angler.bobber - angler.global_position
+	var line := angler.bobber - angler.feet()
 	dist = Vector2(line.x, line.z).length()
 	dir = Vector2(line.x, line.z).normalized()
 	running = true
@@ -135,7 +135,7 @@ func fight(dt: float, reeling: bool) -> void:
 
 	angler.tension = lerpf(angler.tension, target, 1.0 - exp(-6.0 * dt))
 	dir = dir.rotated(randf_range(-1.0, 1.0) * deg_to_rad(20.0) * dt)
-	angler.bobber = angler.global_position + Vector3(dir.x, 0.0, dir.y) * dist
+	angler.bobber = angler.feet() + Vector3(dir.x, 0.0, dir.y) * dist
 	float_bobber(0.0)
 
 	over_t = maxf(0.0, over_t + (dt if angler.tension > LINE_LIMIT else -dt))

@@ -42,7 +42,7 @@ func _ready() -> void:
 	add_named(HUD.new(), "HUD")
 	if multiplayer.is_server():
 		multiplayer.peer_disconnected.connect(_on_peer_left)
-		start_run(randi(), 1)
+		start_run(first_seed(), 1)
 		spawner.spawn(1)
 	else:
 		for b in boats:
@@ -72,6 +72,13 @@ func _physics_process(_dt: float) -> void:
 	if multiplayer.is_server():
 		for b in boats:
 			b.drop_absent_crew()
+
+
+# --seed <n> replays a sea.
+func first_seed() -> int:
+	var args := OS.get_cmdline_user_args()
+	var at := args.find("--seed")
+	return args[at + 1].to_int() if at >= 0 and at + 1 < args.size() else randi()
 
 
 func _spawn_player(id: int) -> Node:
@@ -111,6 +118,8 @@ func hello() -> void:
 func start_run(new_seed: int, id: int) -> void:
 	run_seed = new_seed
 	run_id = id
+	# All chance in a run flows from its seed, so the same inputs replay it exactly.
+	seed(hash([run_seed, multiplayer.get_unique_id()]))
 	Sea.configure(run_seed)
 	world.generate(run_seed)
 	if multiplayer.is_server():

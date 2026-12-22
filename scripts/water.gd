@@ -1,57 +1,92 @@
-class_name Water extends MeshInstance3D
+class_name Water extends Node3D
+
+# Square patches of blocks around the camera, each twice as coarse and twice as wide as the one inside it.
 
 const COLOR := Color(0.05, 0.16, 0.20)
-const NEAR := 256.0
-const FAR := 8000.0
+const CELLS := 64
+const FINEST := 0.5  # m
+const LEVELS := 9
+const FOAM_LEVELS := 6
+const DEEP := 3.0
 
-var near := ShaderMaterial.new()
-var far := ShaderMaterial.new()
+var patches: Array[Dictionary] = []  # {block, nodes, paints}
 
 
 func _ready() -> void:
-	for m: ShaderMaterial in [near, far]:
-		m.shader = preload("res://shaders/water.gdshader")
-		m.set_shader_parameter("albedo", COLOR)
-		m.set_shader_parameter("profile", PackedVector2Array(Deck.PROFILE))
-	far.set_shader_parameter("distant", true)
-	var plane := PlaneMesh.new()
-	plane.size = Vector2.ONE * NEAR
-	plane.subdivide_width = 256
-	plane.subdivide_depth = 256
-	mesh = plane
-	material_override = near
-	# Flat sea for the distance, with a hole for the detailed patch so it never shows in the troughs.
-	var hole := NEAR - 4.0
-	var depth := (FAR - hole) / 2.0
-	for i in 4:
-		var strip := PlaneMesh.new()
-		strip.size = Vector2(depth, FAR) if i < 2 else Vector2(hole, depth)
-		var out: Vector3 = [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD][i]
-		Greybox.add(self, strip, COLOR, out * (hole + depth) / 2.0 + Vector3.DOWN * 0.4).material_override = far
+	for level in LEVELS:
+		var block := FINEST * pow(2.0, level)
+		var patch := {block = block, nodes = [], paints = []}
+		add_layer(patch, level, Vector3(block * 0.97, DEEP, block * 0.97), -DEEP / 2.0, 1, false)
+		if level < FOAM_LEVELS:
+			var cap := maxf(block * 0.5, 0.4)
+			add_layer(patch, level, Vector3(cap, cap * 0.4 + 0.04, cap * 0.85), 0.0, 2, true)
+		patches.append(patch)
+
+
+func add_layer(patch: Dictionary, level: int, size: Vector3, y: float, copies: int, foam: bool) -> void:
+	var spots := PackedVector3Array()
+	for i in CELLS:
+		for j in CELLS:
+			# The finer patch always covers the middle, wherever it has snapped to.
+			if level > 0 and maxi(absi(2 * i + 1 - CELLS), absi(2 * j + 1 - CELLS)) < CELLS / 2 - 3:
+				continue
+			for c in copies:
+				spots.append(Vector3(i + 0.5 - CELLS / 2.0, 0.0, j + 0.5 - CELLS / 2.0) * patch.block)
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = Greybox.box(size)
+	multi.instance_count = spots.size()
+	for i in spots.size():
+		multi.set_instance_transform(i, Transform3D(Basis.IDENTITY, spots[i]))
+	var reach: float = CELLS * patch.block
+	multi.custom_aabb = AABB(Vector3(-reach / 2.0, -10, -reach / 2.0), Vector3(reach, 20, reach))
+	var paint := ShaderMaterial.new()
+	paint.shader = preload("res://shaders/water.gdshader")
+	paint.set_shader_parameter("foam", foam)
+	paint.set_shader_parameter("block", patch.block)
+	paint.set_shader_parameter("albedo", COLOR)
+	paint.set_shader_parameter("profile", PackedVector2Array(Deck.PROFILE))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = multi
+	node.material_override = paint
+	node.position.y = y
+	add_child(node)
+	patch.nodes.append(node)
+	patch.paints.append(paint)
 
 
 func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if not camera or Sea.waves.is_empty():
 		return
-	global_position = Vector3(snappedf(camera.global_position.x, 1.0), 0.0, snappedf(camera.global_position.z, 1.0))
+	var eye := camera.global_position
 	var a: Array[Vector4] = []
 	var b: Array[Vector4] = []
 	for w in Sea.waves:
 		a.append(Vector4(w[0].x, w[0].y, w[1], w[3]))
 		b.append(Vector4(w[2], w[4], 0.0, 0.0))
-	for m: ShaderMaterial in [near, far]:
-		m.set_shader_parameter("wave_a", a)
-		m.set_shader_parameter("wave_b", b)
-		m.set_shader_parameter("wave_scale", Sea.wave_scale())
-		m.set_shader_parameter("breeze", Sea.base_speed())
-		m.set_shader_parameter("harbour", Sea.harbour)
-		m.set_shader_parameter("shelter", Sea.HARBOUR)
 	var inverses := []
 	var hulls: Array[Vector4] = []
 	for boat in Boat.fleet:
 		inverses.append(Projection(boat.global_transform.affine_inverse()))
 		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, 0.0))
-	near.set_shader_parameter("boat_count", hulls.size())
-	near.set_shader_parameter("boat_inverse", inverses)
-	near.set_shader_parameter("hull", hulls)
+	var finer := Vector4.ZERO
+	for patch in patches:
+		# Snapping to the next patch's blocks makes the edges meet exactly.
+		var step: float = patch.block * 2.0
+		var at := Vector2(snappedf(eye.x, step), snappedf(eye.z, step))
+		for node: Node3D in patch.nodes:
+			node.position.x = at.x
+			node.position.z = at.y
+		for paint: ShaderMaterial in patch.paints:
+			paint.set_shader_parameter("finer", finer)
+			paint.set_shader_parameter("wave_a", a)
+			paint.set_shader_parameter("wave_b", b)
+			paint.set_shader_parameter("wave_scale", Sea.wave_scale())
+			paint.set_shader_parameter("breeze", Sea.base_speed())
+			paint.set_shader_parameter("harbour", Sea.harbour)
+			paint.set_shader_parameter("shelter", Sea.HARBOUR)
+			paint.set_shader_parameter("boat_count", hulls.size())
+			paint.set_shader_parameter("boat_inverse", inverses)
+			paint.set_shader_parameter("hull", hulls)
+		finer = Vector4(at.x, at.y, CELLS * patch.block / 2.0, 0.0)

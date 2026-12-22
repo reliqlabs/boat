@@ -9,7 +9,8 @@ const JIB_MAX := deg_to_rad(80.0)
 const HOIST_TIME := 2.0
 const LINE_REACH := 4.0  # m from a cleat to the pier
 const SHOVE := 0.6  # m/s
-const HELD := ["tiller", "main", "jib_p", "jib_s"]
+const CE_UP := 0.36  # where a sail's force acts, as a share of its height and foot
+const CE_AFT := 0.39
 const REACH := 1.5
 const SCOOP := 4.0  # kg
 const KNOCK_SPEED := 6.0
@@ -27,17 +28,17 @@ var deck: Deck
 var hydro: Hydro
 var size: float  # length relative to the 3.8 m dinghy the rig is drawn for
 var hull_inertia: Vector3
-var places := {}  # station name -> boat-local (x, z)
+# Post name -> boat-local (x, z). "tiller", "board", "moor", "halyard:<mast>", "sheet:<sail>", and for
+# headsails "port:<sail>" and "starboard:<sail>".
+var places := {}
 
 var net_pos := Vector3.ZERO
 var net_rot := Quaternion.IDENTITY
 var rudder := 0.0  # blade angle, rad
-var main_trim := 0.0  # sheet limit
-var boom := 0.0
-var hoist := 0.0  # sails: 0 down .. 1 up
-var jib_side := 0  # -1 port sheet cleated, +1 starboard, 0 released
-var jib_trim := 0.0
-var jib_angle := 0.0
+var trims := PackedFloat32Array()  # per sail: how far out its sheet lets it swing, rad
+var angles := PackedFloat32Array()  # per sail: where it is, rad
+var sides := PackedInt32Array()  # per sail, headsails only: -1 port sheet cleated, +1 starboard, 0 released
+var hoists := PackedFloat32Array()  # per mast: 0 sails down .. 1 up
 var board := 1.0  # 0 up .. 1 down
 var bilge := 0.0  # kg of water aboard
 var moored := false
@@ -51,7 +52,7 @@ var sunk := false
 # Host only from here on.
 var axis := {}  # station name -> input in [-1, 1]
 var board_target := 1.0
-var hoist_target := 0.0
+var hoist_targets := PackedFloat32Array()
 var lines := []  # mooring lines: [cleat (boat-local), tie (world), scope]
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
@@ -65,15 +66,20 @@ func _init(kind := Fleet.DINGHY) -> void:
 	hydro = Hydro.new(deck, spec.depth, spec.mass)
 	size = spec.length / 3.8
 	places = {
-		"tiller": Vector2(0, 1.45) * size,
-		"main": Vector2(0, 0.7) * size,
-		"board": Vector2(0, -0.2) * size,
-		"halyard": Vector2(0, -0.7) * size,
-		"moor": Vector2(0, -1.5) * size,
+		"tiller": Vector2(0, 1.45 * size),
+		"board": Vector2(0, spec.board + 0.15),
+		"moor": Vector2(0, -1.5 * size),
 	}
-	if spec.jib > 0.0:
-		places["jib_p"] = Vector2(-0.67 * deck.half_width, -0.4 * size)
-		places["jib_s"] = Vector2(0.67 * deck.half_width, -0.4 * size)
+	for i in spec.masts.size():
+		places["halyard:%d" % i] = Vector2(-0.3 * deck.half_width, spec.masts[i].x)
+	for i in spec.sails.size():
+		var s: Dictionary = spec.sails[i]
+		if s.has("tack"):
+			var z: float = s.tack + 0.97 * s.foot
+			places["port:%d" % i] = Vector2(-0.67 * deck.half_beam(z), z)
+			places["starboard:%d" % i] = Vector2(0.67 * deck.half_beam(z), z)
+		else:
+			places["sheet:%d" % i] = Vector2(0, spec.masts[s.mast].x + 0.64 * s.foot)
 
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(spec.beam * 0.93, deck.gunwale_y - deck.keel_y, spec.length * 0.95)
@@ -96,8 +102,8 @@ func _init(kind := Fleet.DINGHY) -> void:
 	var visuals := BoatVisuals.new()
 	visuals.name = "Visuals"
 	add_child(visuals)
-	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "main_trim", "boom", "hoist", "jib_trim", "jib_angle", "bilge", "aw_angle"]))
-	add_child(Sync.make("SyncSlow", 0.2, ["jib_side", "board", "moored", "stations", "fire", "fire_at", "burnt", "sunk"]))
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "hoists", "bilge", "aw_angle"]))
+	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sunk"]))
 
 
 func _enter_tree() -> void:
@@ -128,13 +134,18 @@ func _process(delta: float) -> void:
 
 func clear_state() -> void:
 	rudder = 0.0
-	main_trim = deg_to_rad(40.0)
-	boom = 0.0
-	hoist = 0.0
-	hoist_target = 0.0
-	jib_side = 0
-	jib_trim = JIB_MAX
-	jib_angle = 0.0
+	var count: int = spec.sails.size()
+	trims.resize(count)
+	angles.resize(count)
+	sides.resize(count)
+	for i in count:
+		trims[i] = JIB_MAX if is_headsail(i) else deg_to_rad(40.0)
+	angles.fill(0.0)
+	sides.fill(0)
+	hoists.resize(spec.masts.size())
+	hoist_targets.resize(spec.masts.size())
+	hoists.fill(0.0)
+	hoist_targets.fill(0.0)
 	board = 1.0
 	board_target = 1.0
 	bilge = 0.0
@@ -160,6 +171,10 @@ func reset(at: Transform3D) -> void:
 	angular_velocity = Vector3.ZERO
 	clear_state()
 	tie_up()
+
+
+func is_headsail(sail: int) -> bool:
+	return spec.sails[sail].has("tack")
 
 
 func point_velocity(p: Vector3) -> Vector3:
@@ -219,11 +234,13 @@ func req_station(station: String) -> void:
 	var p := caller()
 	if not p or not places.has(station) or places[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
 		return
-	match station:
+	var part := station.get_slice(":", 0)
+	match part:
 		"board":
 			board_target = 1.0 - board_target
 		"halyard":
-			hoist_target = 1.0 - hoist_target
+			var mast := station.get_slice(":", 1).to_int()
+			hoist_targets[mast] = 1.0 - hoist_targets[mast]
 		"moor":
 			if moored:
 				cast_off()
@@ -234,6 +251,26 @@ func req_station(station: String) -> void:
 				release_station(station)
 			elif not stations.has(station) and station_of(p.peer) == "":
 				stations[station] = p.peer
+
+
+# What pressing E at a post would do.
+func post_prompt(station: String) -> String:
+	var part := station.get_slice(":", 0)
+	var index := station.get_slice(":", 1).to_int()
+	match part:
+		"tiller":
+			return "E: take the tiller"
+		"board":
+			return "E: raise centerboard" if board > 0.5 else "E: lower centerboard"
+		"moor":
+			return "E: cast off" if moored else "E: moor"
+		"halyard":
+			var here: Array = spec.sails.filter(func(s: Dictionary) -> bool: return s.mast == index).map(func(s: Dictionary) -> String: return s.name)
+			return "E: %s the %s" % ["lower" if hoists[index] > 0.5 else "raise", " and ".join(here)]
+		"sheet":
+			return "E: take the %s sheet" % spec.sails[index].name
+		_:
+			return "E: take the %s %s sheet" % [part, spec.sails[index].name]
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
@@ -293,7 +330,7 @@ func _physics_process(dt: float) -> void:
 	step_loads()
 	hydro.step(self, dt)
 	step_lines()
-	foil(Vector3(0, -0.7, -0.35) * size, 0.0, (0.03 + 0.27 * board) * size * size)
+	foil(Vector3(0, -0.7 * size, spec.board), 0.0, (0.03 + 0.27 * board) * size * size)
 	foil(rudder_at(), rudder, 0.1 * size * size)
 	step_sails(dt)
 	step_mooring()
@@ -315,25 +352,28 @@ func step_controls(dt: float) -> void:
 		if flow.length() > 0.1:
 			rudder = move_toward(rudder, clampf(Rig.flag_angle(flow), -MAX_RUDDER, MAX_RUDDER), deg_to_rad(90) * dt)
 
-	var a: float = axis.get("main", 0.0)
-	main_trim = clampf(main_trim - a * deg_to_rad(25 if a > 0.0 else 45) * dt, deg_to_rad(5), deg_to_rad(85))
-
-	step_jib_sheet(axis.get("jib_p", 0.0), -1, dt)
-	step_jib_sheet(axis.get("jib_s", 0.0), 1, dt)
+	for i in trims.size():
+		if is_headsail(i):
+			step_headsail_sheet(i, axis.get("port:%d" % i, 0.0), -1, dt)
+			step_headsail_sheet(i, axis.get("starboard:%d" % i, 0.0), 1, dt)
+		else:
+			var a: float = axis.get("sheet:%d" % i, 0.0)
+			trims[i] = clampf(trims[i] - a * deg_to_rad(25 if a > 0.0 else 45) * dt, deg_to_rad(5), deg_to_rad(85))
 
 	board = move_toward(board, board_target, dt)
-	hoist = move_toward(hoist, hoist_target, dt / HOIST_TIME)
+	for i in hoists.size():
+		hoists[i] = move_toward(hoists[i], hoist_targets[i], dt / HOIST_TIME)
 
 
-func step_jib_sheet(a: float, side: int, dt: float) -> void:
-	if a > 0.0 and jib_side != -side:
-		jib_side = side
-		jib_trim = maxf(JIB_MIN, jib_trim - deg_to_rad(25) * dt)
-	elif a < 0.0 and jib_side == side:
-		jib_trim += deg_to_rad(45) * dt
-		if jib_trim >= JIB_MAX:
-			jib_trim = JIB_MAX
-			jib_side = 0
+func step_headsail_sheet(i: int, a: float, side: int, dt: float) -> void:
+	if a > 0.0 and sides[i] != -side:
+		sides[i] = side
+		trims[i] = maxf(JIB_MIN, trims[i] - deg_to_rad(25) * dt)
+	elif a < 0.0 and sides[i] == side:
+		trims[i] += deg_to_rad(45) * dt
+		if trims[i] >= JIB_MAX:
+			trims[i] = JIB_MAX
+			sides[i] = 0
 
 
 # Fire eats the hull. Past a third burnt, it leaks faster than anyone can bail.
@@ -408,46 +448,62 @@ func foil(local_pt: Vector3, chord: float, area: float) -> void:
 	apply_force(global_basis * Rig.plate_force(water_flow(p), chord, area * wet, 1000.0, Rig.FOIL), p - global_position)
 
 
-# Applies the sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
-func sail(pivot_z: float, ce_height: float, ce_dist: float, angle: float, area: float) -> Vector3:
-	var p := to_global(Vector3(sin(angle) * ce_dist, ce_height, pivot_z + cos(angle) * ce_dist))
+# Applies a sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
+func push_sail(i: int) -> Vector3:
+	var s: Dictionary = spec.sails[i]
+	var mast: Vector2 = spec.masts[s.mast]
+	var foot_z: float = s.get("tack", mast.x)
+	var top: float = s.get("high", mast.y)
+	var angle := angles[i]
+	var out: float = CE_AFT * s.foot
+	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
-	apply_force(global_basis * Rig.plate_force(flow, angle, area, 1.225, Rig.SAIL), p - global_position)
+	var cloth: float = s.area * hoists[s.mast] * (1.0 - burnt)
+	apply_force(global_basis * Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL), p - global_position)
 	return flow
 
 
 func step_sails(dt: float) -> void:
-	var cloth := hoist * (1.0 - burnt)
-	var flow := sail(-0.7 * size, 0.46 * spec.mast, 0.85 * size, boom, spec.main * cloth)
-	aw_angle = Rig.flag_angle(flow)
-	var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
-	var prev_boom := boom
-	var push := absf(aw_angle) * signf(boom) if absf(aw_angle) > BY_THE_LEE and boom != 0.0 else aw_angle
+	for i in angles.size():
+		var flow := push_sail(i)
+		var flag := Rig.flag_angle(flow)
+		var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
+		if i == 0:
+			aw_angle = flag
+		if is_headsail(i):
+			swing_headsail(i, flag, swing)
+		else:
+			swing_boom(i, flag, swing, dt)
+
+
+func swing_boom(i: int, flag: float, swing: float, dt: float) -> void:
+	var from := angles[i]
+	var push := absf(flag) * signf(from) if absf(flag) > BY_THE_LEE and from != 0.0 else flag
 	# With the sail down the boom is stowed amidships.
-	boom = move_toward(boom, clampf(push, -main_trim, main_trim) if hoist > 0.0 else 0.0, swing)
-	if absf(boom - prev_boom) / dt > deg_to_rad(120) and spec.boom - deck.floor_y < HEAD_HEIGHT:
-		knock_crew(prev_boom)
-
-	if spec.jib == 0.0:
-		return
-	flow = sail(-1.85 * size, 0.34 * spec.mast, 0.6 * size, jib_angle, spec.jib * cloth)
-	swing = SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
-	var target := Rig.flag_angle(flow)
-	if jib_side > 0:
-		target = clampf(target, JIB_MIN, jib_trim)
-	elif jib_side < 0:
-		target = clampf(target, -jib_trim, -JIB_MIN)
-	jib_angle = wrapf(jib_angle + clampf(wrapf(target - jib_angle, -PI, PI), -swing, swing), -PI, PI)
+	var target := clampf(push, -trims[i], trims[i]) if hoists[spec.sails[i].mast] > 0.0 else 0.0
+	angles[i] = move_toward(from, target, swing)
+	if absf(angles[i] - from) / dt > deg_to_rad(120) and spec.sails[i].low - deck.floor_y < HEAD_HEIGHT:
+		knock_crew(i, from)
 
 
-# Throws standing crew caught by the boom as it swept from one angle to the current one.
-func knock_crew(from: float) -> void:
+func swing_headsail(i: int, flag: float, swing: float) -> void:
+	if sides[i] > 0:
+		flag = clampf(flag, JIB_MIN, trims[i])
+	elif sides[i] < 0:
+		flag = clampf(flag, -trims[i], -JIB_MIN)
+	angles[i] = wrapf(angles[i] + clampf(wrapf(flag - angles[i], -PI, PI), -swing, swing), -PI, PI)
+
+
+# Throws standing crew caught by a boom as it swept from one angle to the current one.
+func knock_crew(i: int, from: float) -> void:
+	var boom := angles[i]
+	var mast_z: float = spec.masts[spec.sails[i].mast].x
 	for p: Player in Player.all.values():
 		if not crew(p.peer) or p.crouch or station_of(p.peer) != "" or Sea.time - knocked_at.get(p.peer, -INF) < 1.5:
 			continue
-		var rel := Vector2(p.pos.x, p.pos.z + 0.7 * size)
+		var rel := Vector2(p.pos.x, p.pos.z - mast_z)
 		var ang := atan2(rel.x, rel.y)
-		if rel.length() > 0.3 and rel.length() < 2.2 * size and ang >= minf(from, boom) and ang <= maxf(from, boom):
+		if rel.length() > 0.3 and rel.length() < spec.sails[i].foot and ang >= minf(from, boom) and ang <= maxf(from, boom):
 			knocked_at[p.peer] = Sea.time
 			p.knock.rpc_id(p.peer, Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
 
