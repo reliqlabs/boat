@@ -16,6 +16,7 @@ const RESPAWN_TIME := 15.0
 const LOOK_SPEED := 0.0022
 const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
+const ROD := 1
 const BUCKET := 2
 const BAIL_COOLDOWN := 0.8
 
@@ -43,6 +44,10 @@ var dead_t := 0.0
 var climb_t := 0.0
 var bail_t := 0.0
 var aim := ""  # station name E would use
+var aim_fish := 0  # fish id E would pick up
+var note := ""  # short HUD message
+var note_t := 0.0
+var fishing := Fishing.new(self)
 
 var body: MeshInstance3D
 var capsule := CapsuleMesh.new()
@@ -96,6 +101,7 @@ func respawn_aboard() -> void:
 	sink_t = 0.0
 	dead_t = 0.0
 	climb_t = 0.0
+	fishing.stop()
 
 
 func is_on_boat() -> bool:
@@ -155,6 +161,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_E:
 				interact()
+			KEY_G:
+				Boat.instance.drop_fish.rpc_id(1)
 			KEY_1, KEY_2, KEY_3:
 				tool = event.physical_keycode - KEY_1
 
@@ -164,6 +172,8 @@ func _physics_process(dt: float) -> void:
 		return
 	prompt = ""
 	aim = ""
+	aim_fish = 0
+	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not in_water
 	stun = maxf(0.0, stun - dt)
@@ -187,6 +197,13 @@ func interact() -> void:
 	var station := held if held != "" else aim
 	if station != "":
 		Boat.instance.req_station.rpc_id(1, station)
+	elif aim_fish != 0:
+		Boat.instance.pick_fish.rpc_id(1, aim_fish)
+
+
+func say(text: String) -> void:
+	note = text
+	note_t = 3.0
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -218,6 +235,17 @@ func pick_target() -> void:
 			nearest = angle
 			aim = station
 			prompt = station_prompt(station)
+	if boat.carried_by(name.to_int()):
+		return
+	for f in boat.fish:
+		if f[4] != 0 or pos.distance_to(f[3]) > Boat.FISH_REACH:
+			continue
+		var angle := aim_angle(f[3])
+		if angle < nearest:
+			nearest = angle
+			aim = ""
+			aim_fish = f[0]
+			prompt = "E: carry %s (%.1f kg)" % [Fish.KINDS[f[1]].name, f[2]]
 
 
 func station_prompt(station: String) -> String:
@@ -250,7 +278,11 @@ func work_station(station: String) -> void:
 	Boat.instance.station_axis_in.rpc_id(1, station, v)
 
 
-func use_tool() -> void:
+func use_tool(dt: float, haul: Array) -> void:
+	if tool == ROD and not haul:
+		fishing.tick(dt)
+	elif fishing.state != Fishing.IDLE:
+		fishing.stop()
 	if tool == BUCKET and bail_t == 0.0 and clicking():
 		bail_t = BAIL_COOLDOWN
 		Boat.instance.bail.rpc_id(1)
@@ -260,16 +292,24 @@ func clicking() -> bool:
 	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 
 
+func cancelling() -> bool:
+	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+
+
 func tick_aboard(dt: float) -> void:
 	var station := Boat.instance.station_of(name.to_int())
 	if station != "" and not Boat.instance.sunk:
+		fishing.stop()
 		work_station(station)
 		return
 	pick_target()
-	use_tool()
+	var haul := Boat.instance.carried_by(name.to_int())
+	use_tool(dt, haul)
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
 	var speed := CREEP if crouch else WALK
-	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Boat.instance.global_basis, dt)
+	if haul:
+		speed *= clampf(1.0 - haul[2] / 120.0, 0.15, 1.0)
+	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Boat.instance.global_basis, dt, fishing.drag())
 	slide_vel = res[1]
 	var p: Vector2 = res[0] + walk * speed * dt
 	pos = Vector3(p.x, Deck.FLOOR_Y, p.y)
@@ -287,6 +327,7 @@ func leave_boat(walk: Vector2) -> void:
 
 
 func to_world() -> void:
+	fishing.stop()
 	pos = Boat.instance.to_global(pos)
 	yaw = wrapf(yaw + Boat.instance.global_rotation.y, -PI, PI)
 	state = WORLD

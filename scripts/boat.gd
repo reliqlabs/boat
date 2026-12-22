@@ -21,6 +21,8 @@ const STATIONS := {  # boat-local (x, z)
 const HELD := ["tiller", "main", "jib_p", "jib_s"]
 const REACH := 1.5
 const SCOOP := 4.0  # kg
+const FISH_REACH := 1.6
+const MAX_FISH := 24  # keeps the sync packet under one MTU
 const KNOCK_SPEED := 6.0
 const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind is past this on the other
 
@@ -56,6 +58,8 @@ var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
 var knocked_at := {}  # peer id -> Sea.time
 var bailed_at := {}  # peer id -> Sea.time
+var next_fish_id := 1
+var fish_vel := {}  # fish id -> boat-local (x, z) velocity
 
 
 func _init() -> void:
@@ -122,6 +126,7 @@ func reset(at: Transform3D, tie_to: Vector3) -> void:
 	axis = {}
 	knocked_at = {}
 	bailed_at = {}
+	fish_vel = {}
 	sunk = false
 	sink_t = 0.0
 	bollard = tie_to
@@ -196,6 +201,78 @@ func release_station(station: String) -> void:
 	axis.erase(station)
 
 
+# The fish a peer carries, or [].
+func carried_by(id: int) -> Array:
+	for f in fish:
+		if f[4] == id:
+			return f
+	return []
+
+
+@rpc("any_peer", "call_local", "reliable")
+func land_fish(species: int, kg: float) -> void:
+	var p := caller()
+	if not p or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
+		return
+	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
+	if fish.size() >= MAX_FISH:
+		var loose := fish.filter(func(f: Array) -> bool: return f[4] == 0)
+		if loose.is_empty():
+			return
+		fish.erase(loose.reduce(func(a: Array, f: Array) -> Array: return f if f[2] < a[2] else a))
+	fish.append([next_fish_id, species, kg, Vector3(p.pos.x * 0.6, Deck.FLOOR_Y, p.pos.z), 0])
+	next_fish_id += 1
+	if best.is_empty() or kg > best[1]:
+		best = [species, kg]
+
+
+@rpc("any_peer", "call_local", "reliable")
+func pick_fish(id: int) -> void:
+	var p := caller()
+	if not p or carried_by(p.name.to_int()):
+		return
+	for f in fish:
+		if f[0] == id and f[4] == 0 and p.pos.distance_to(f[3]) <= FISH_REACH:
+			f[4] = p.name.to_int()
+
+
+# Dropping one over the side throws it back.
+@rpc("any_peer", "call_local", "reliable")
+func drop_fish() -> void:
+	var p := caller()
+	var f := carried_by(p.name.to_int()) if p else []
+	if f:
+		f[3] = p.pos + Vector3.FORWARD.rotated(Vector3.UP, p.yaw) * 0.8
+		f[4] = 0
+		fish_vel.erase(f[0])
+
+
+# Loose fish slide with the deck and go over the edge. Carried fish are lost with their carrier.
+func step_fish(dt: float) -> void:
+	for i in range(fish.size() - 1, -1, -1):
+		var f: Array = fish[i]
+		if f[4] != 0:
+			var p := crew(f[4])
+			if p:
+				f[3] = p.pos
+			else:
+				fish.remove_at(i)
+			continue
+		var res := Deck.slide_step(Vector2(f[3].x, f[3].z), fish_vel.get(f[0], Vector2.ZERO), global_basis, dt)
+		f[3] = Vector3(res[0].x, Deck.FLOOR_Y, res[0].y)
+		fish_vel[f[0]] = res[1]
+		if not Deck.contains(f[3].x, f[3].z):
+			fish.remove_at(i)
+			fish_vel.erase(f[0])
+
+
+# Host only: a crew member who disconnects leaves their fish on deck.
+func release_fish(id: int) -> void:
+	var f := carried_by(id)
+	if f:
+		f[4] = 0
+
+
 # Host only: frees stations whose holder left or went overboard.
 func drop_absent_crew() -> void:
 	for station: String in stations.keys():
@@ -216,6 +293,7 @@ func _physics_process(dt: float) -> void:
 	if not is_multiplayer_authority() or freeze:
 		return
 	step_controls(dt)
+	step_fish(dt)
 	step_loads()
 	Hydro.step(self, dt)
 	step_lines()

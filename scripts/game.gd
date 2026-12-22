@@ -63,6 +63,7 @@ func _spawn_player(id: int) -> Node:
 
 
 func _on_peer_left(id: int) -> void:
+	boat.release_fish(id)
 	var p := players.get_node_or_null(str(id))
 	if p:
 		p.free()
