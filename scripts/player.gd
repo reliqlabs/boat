@@ -3,12 +3,15 @@ class_name Player extends Node3D
 enum { WORLD, ABOARD, CLIMB, DEAD }
 const MASS := 75.0
 const WALK := 2.5
-const CREEP := 1.2  # crouching and swimming
-const FLOAT_DEPTH := 1.35  # feet below the surface when swimming
+const CREEP := 1.2  # crouching and walking on the bottom
+const WADE_DEPTH := 1.2
+const FLOAT_DEPTH := 1.35  # feet below the surface on falling in
+const SINK_SPEED := 0.35
+const GRAB_TIME := 3.0  # how long after falling in the gunwale is still in reach
 const CLIMB_REACH := 0.7
 const CLIMB_TIME := 1.5
 const CLIMB_FEET := -0.6  # boat-local y while hanging on the gunwale
-const DROWN_TIME := 45.0
+const DROWN_TIME := 8.0
 const RESPAWN_TIME := 15.0
 const LOOK_SPEED := 0.0022
 const AIM_RANGE := 2.2
@@ -34,8 +37,8 @@ var prompt := ""
 var slide_vel := Vector2.ZERO
 var stun := 0.0
 var vy := 0.0
-var swimming := false
-var swim_t := 0.0
+var in_water := false
+var sink_t := 0.0
 var dead_t := 0.0
 var climb_t := 0.0
 var bail_t := 0.0
@@ -89,8 +92,8 @@ func respawn_aboard() -> void:
 	slide_vel = Vector2.ZERO
 	stun = 0.0
 	vy = 0.0
-	swimming = false
-	swim_t = 0.0
+	in_water = false
+	sink_t = 0.0
 	dead_t = 0.0
 	climb_t = 0.0
 
@@ -162,7 +165,7 @@ func _physics_process(dt: float) -> void:
 	prompt = ""
 	aim = ""
 	bail_t = maxf(0.0, bail_t - dt)
-	crouch = key(KEY_CTRL) and not swimming
+	crouch = key(KEY_CTRL) and not in_water
 	stun = maxf(0.0, stun - dt)
 	match state:
 		ABOARD:
@@ -296,12 +299,14 @@ func to_boat(new_state: int, local: Vector3) -> void:
 	yaw = wrapf(yaw - Boat.instance.global_rotation.y, -PI, PI)
 	state = new_state
 	slide_vel = Vector2.ZERO
-	swimming = false
+	in_water = false
 
 
 func tick_world(dt: float) -> void:
-	var step := move_dir() * (CREEP if crouch or swimming else WALK) * dt
-	pos += Vector3(step.x, 0.0, step.y)
+	# Nobody can swim: in deep water only feet on the bottom get you anywhere.
+	if not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01:
+		var step := move_dir() * (CREEP if crouch or in_water else WALK) * dt
+		pos += Vector3(step.x, 0.0, step.y)
 	vy -= 9.8 * dt
 	pos.y += vy * dt
 	var ground := World.instance.ground_height(pos.x, pos.z)
@@ -309,38 +314,36 @@ func tick_world(dt: float) -> void:
 	if pos.y <= ground:
 		pos.y = ground
 		vy = 0.0
-	# The slack keeps a swimmer swimming while a wave drops away under them.
-	var slack := 0.3 if swimming else 0.0
-	swimming = ground < water - 1.2 and pos.y <= water - FLOAT_DEPTH + slack
-	if not swimming:
-		swim_t = 0.0
-		var l := Boat.instance.to_local(pos)
-		if not Boat.instance.sunk and l.y > -1.5 and l.y < 1.6 and Deck.contains(l.x, l.z):
+	# The slack keeps a sinking player in the water while a wave drops away.
+	var slack := 0.3 if in_water else 0.0
+	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
+	var boat := Boat.instance
+	if not in_water:
+		sink_t = 0.0
+		var l := boat.to_local(pos)
+		if not boat.sunk and l.y > -1.5 and l.y < 1.6 and Deck.contains(l.x, l.z):
 			to_boat(ABOARD, Vector3(l.x, Deck.FLOOR_Y, l.z))
 		return
-	pos.y = water - FLOAT_DEPTH
+	sink_t += dt
+	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)
 	vy = 0.0
-	swim_t += dt
-	if swim_t > DROWN_TIME:
+	if sink_t > DROWN_TIME:
 		state = DEAD
 		dead_t = RESPAWN_TIME
-		swimming = false
-		return
-	if not Boat.instance.sunk:
-		swim_by_hull()
+		in_water = false
+	elif sink_t < GRAB_TIME and not boat.sunk:
+		flail_by_hull(boat.to_local(Vector3(pos.x, water, pos.z)))
 
 
-# The hull blocks swimmers, and its edge can be climbed.
-func swim_by_hull() -> void:
-	var boat := Boat.instance
-	var l := boat.to_local(pos + Vector3.UP * FLOAT_DEPTH)
+# The hull pushes people in the water aside, and its edge can be grabbed. l is boat-local, at the surface.
+func flail_by_hull(l: Vector3) -> void:
 	if absf(l.y) > 1.5:
 		return
 	var edge := Deck.nearest_edge(l.x, l.z)
 	var at: Vector2 = edge[0]
 	if Deck.contains(l.x, l.z):
 		var out: Vector2 = at + edge[1] * 0.15
-		var pushed := boat.to_global(Vector3(out.x, l.y, out.y))
+		var pushed := Boat.instance.to_global(Vector3(out.x, l.y, out.y))
 		pos.x = pushed.x
 		pos.z = pushed.z
 	if at.distance_to(Vector2(l.x, l.z)) > CLIMB_REACH:
