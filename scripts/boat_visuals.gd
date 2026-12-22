@@ -39,6 +39,9 @@ func _ready() -> void:
 	for post: String in boat.places:
 		var at: Vector2 = boat.places[post]
 		hull.lay(Vector3(0.1, 0.45, 0.1), Vector3(at.x, deck.floor_y + 0.225, at.y), POST_COLORS[post.get_slice(":", 0)])
+	for hook in boat.hooks:
+		hull.lay(Vector3(0.035, 0.035, Boat.HOOK_OUT + 0.03), hook + Vector3(0, 0.02, Boat.HOOK_OUT / 2.0), CHAR, Basis.IDENTITY, 0.0)
+		hull.lay(Vector3(0.035, 0.07, 0.035), hook + Vector3(0, 0.045, -0.03), CHAR, Basis.IDENTITY, 0.0)
 	hull.build(self)
 
 	for i in boat.spec.sails.size():

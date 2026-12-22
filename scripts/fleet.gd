@@ -4,7 +4,7 @@ enum { PRAM, DINGHY, KETCH, SCHOONER }
 
 # length and beam in m; depth scales the hull's height; mass in kg; board is the centerboard's z.
 # masts are (z, height). Every mast has a halyard and every sail its own sheet, so a boat that carries
-# more people also takes more of them to sail.
+# more people also takes more of them to sail. Every mast also has a hook, with a lantern on it at the start.
 # A sail with a tack is a headsail set ahead of its mast; the others swing on a boom at height low.
 # foot is the length of a sail's lower edge, area is in m2, gear is what lies aboard at the start.
 const KINDS := [
@@ -31,7 +31,7 @@ const KINDS := [
 			{name = "mizzen", mast = 1, area = 4.5, foot = 1.7, low = 1.1},
 			{name = "jib", mast = 0, area = 5.5, foot = 1.9, low = 0.35, tack = -3.15, high = 7.0},
 		],
-		gear = [Items.BUCKET, Items.BUCKET, Items.ROD, Items.LANTERN],
+		gear = [Items.BUCKET, Items.BUCKET, Items.ROD],
 	},
 	{
 		name = "schooner", length = 10.0, beam = 3.2, depth = 2.2, mass = 2500.0, board = -0.5,
@@ -43,7 +43,7 @@ const KINDS := [
 			{name = "jib", mast = 0, area = 7.5, foot = 2.0, low = 0.5, tack = -4.9, high = 9.2},
 			{name = "staysail", mast = 0, area = 5.0, foot = 1.3, low = 0.5, tack = -3.95, high = 7.0},
 		],
-		gear = [Items.BUCKET, Items.BUCKET, Items.BUCKET, Items.ROD, Items.ROD, Items.LANTERN, Items.LANTERN],
+		gear = [Items.BUCKET, Items.BUCKET, Items.BUCKET, Items.ROD, Items.ROD],
 	},
 ]
 
@@ -52,4 +52,4 @@ const BERTHS := [
 	[PRAM, -1.0, 13.2], [DINGHY, -1.0, 18.3], [SCHOONER, -1.0, 27.2],
 	[PRAM, 1.0, 13.2], [DINGHY, 1.0, 18.3], [KETCH, 1.0, 25.5],
 ]
-const DOCK_GEAR := [Items.LANTERN, Items.LANTERN, Items.ROD, Items.ROD, Items.BUCKET, Items.BUCKET]
+const DOCK_GEAR := [Items.ROD, Items.ROD, Items.BUCKET, Items.BUCKET]

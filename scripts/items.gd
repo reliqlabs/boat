@@ -11,6 +11,8 @@ const CARRY := 0.7  # share of the hand's movement a lantern simply follows; the
 const STRIDE := 6.0  # rad/s
 const THROW := 9.0  # m/s, for something weightless
 const SMASH_SPEED := 3.0  # m/s, a lantern landing harder than this breaks
+const EDGE_SMASH := 0.8  # m/s, a lantern sliding into the side harder than this breaks
+const CAPSIZED := 0.3  # a boat's upright share below which lanterns drop out of it
 const FISH_COLORS := [Color(0.65, 0.70, 0.75), Color(0.25, 0.45, 0.50), Color(0.50, 0.45, 0.30), Color(0.15, 0.20, 0.40), Color(0.75, 0.75, 0.80)]
 
 # What a flying thing is over the edge of; a boat is its fleet index.
@@ -18,8 +20,9 @@ enum { AIR = -3, SEA, LAND }
 
 static var instance: Items
 
-# id -> {kind, kg, holder, boat, pos, vel}. holder is a peer id or 0. boat is a fleet index, or -1 for
-# the world. pos and vel are boat-local on a boat, world otherwise.
+# id -> {kind, kg, holder, boat, pos, vel, hook}. holder is a peer id or 0. boat is a fleet index, or -1
+# for the world. pos and vel are boat-local on a boat, world otherwise. hook is the index of the boat's
+# hook it hangs from, or -1.
 var all := {}
 var best := []  # [kind, kg] of the heaviest fish landed this run
 var next_id := 1
@@ -57,10 +60,10 @@ func world_pos(it: Dictionary) -> Vector3:
 # --- Replication, host to everyone ---
 
 @rpc("authority", "call_local", "reliable")
-func put(id: int, kind: int, kg: float, holder: int, boat: int, pos: Vector3, vel: Vector3) -> void:
+func put(id: int, kind: int, kg: float, holder: int, boat: int, pos: Vector3, vel: Vector3, hook: int) -> void:
 	if kind < ROD and not all.has(id) and (best.is_empty() or kg > best[1]):
 		best = [kind, kg]
-	all[id] = {kind = kind, kg = kg, holder = holder, boat = boat, pos = pos, vel = vel}
+	all[id] = {kind = kind, kg = kg, holder = holder, boat = boat, pos = pos, vel = vel, hook = hook}
 	if not nodes.has(id):
 		nodes[id] = build(kind, kg)
 
@@ -85,21 +88,21 @@ func set_best(record: Array) -> void:
 	best = record
 
 
-func move(id: int, holder: int, boat: int, pos: Vector3, vel := Vector3.ZERO) -> void:
+func move(id: int, holder: int, boat: int, pos: Vector3, vel := Vector3.ZERO, hook := -1) -> void:
 	var it: Dictionary = all[id]
-	put.rpc(id, it.kind, it.kg, holder, boat, pos, vel)
+	put.rpc(id, it.kind, it.kg, holder, boat, pos, vel, hook)
 
 
 func send_all(peer: int) -> void:
 	for id: int in all:
 		var it: Dictionary = all[id]
-		put.rpc_id(peer, id, it.kind, it.kg, it.holder, it.boat, it.pos, it.vel)
+		put.rpc_id(peer, id, it.kind, it.kg, it.holder, it.boat, it.pos, it.vel, it.hook)
 	# The record fish may be long gone, so the newcomer cannot work it out from what is left.
 	set_best.rpc_id(peer, best)
 
 
-func spawn(kind: int, kg: float, boat: int, pos: Vector3) -> void:
-	put.rpc(next_id, kind, kg, 0, boat, pos, Vector3.ZERO)
+func spawn(kind: int, kg: float, boat: int, pos: Vector3, hook := -1) -> void:
+	put.rpc(next_id, kind, kg, 0, boat, pos, Vector3.ZERO, hook)
 	next_id += 1
 
 
@@ -112,6 +115,8 @@ func stock() -> void:
 			var z := lerpf(0.75, -0.25, (i + 0.5) / gear.size()) * b.deck.half_length
 			var x := b.deck.half_beam(z) * (0.6 if i % 2 else -0.6)
 			spawn(gear[i], GEAR[gear[i]][1], b.id, Vector3(x, b.deck.floor_y, z))
+		for i in b.hooks.size():
+			spawn(LANTERN, GEAR[LANTERN][1], b.id, b.hooks[i] + Vector3.DOWN * CORD, i)
 	for i in Fleet.DOCK_GEAR.size():
 		var kind: int = Fleet.DOCK_GEAR[i]
 		spawn(kind, GEAR[kind][1], -1, World.instance.dock_point(6.0 + 4.0 * i, 0.9 if i % 2 else -0.9))
@@ -126,6 +131,22 @@ func take(id: int) -> void:
 		return
 	if all[id].holder == 0 and world_pos(all[id]).distance_to(p.feet()) <= REACH:
 		move(id, p.peer, -1, p.feet())
+
+
+func hook_free(b: Boat, hook: int) -> bool:
+	return not all.values().any(func(it: Dictionary) -> bool: return it.boat == b.id and it.hook == hook)
+
+
+# Hangs the lantern in hand on a hook of the boat underfoot.
+@rpc("any_peer", "call_local", "reliable")
+func hang(hook: int) -> void:
+	var p := Player.caller(self)
+	var id := held_id(p)
+	if id == 0 or all[id].kind != LANTERN or p.state != Player.ABOARD or hook < 0 or hook >= p.boat.hooks.size():
+		return
+	var at := p.boat.hooks[hook] + Vector3.DOWN * CORD
+	if hook_free(p.boat, hook) and at.distance_to(p.pos) <= REACH:
+		move(id, 0, p.boat_id, at, Vector3.ZERO, hook)
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -175,7 +196,7 @@ func put_down() -> void:
 	var ahead := Vector3.FORWARD.rotated(Vector3.UP, p.yaw) * 0.6
 	var at := p.pos + ahead
 	if p.is_on_boat() and p.boat.deck.contains(at.x, at.z):
-		move(id, 0, p.boat_id, at)
+		move(id, 0, p.boat_id, Vector3(at.x, p.boat.deck.floor_y, at.z))
 		return
 	if p.is_on_boat():
 		at = p.boat.to_global(at)
@@ -189,10 +210,13 @@ func put_down() -> void:
 @rpc("any_peer", "call_local", "reliable")
 func land_fish(species: int, kg: float) -> void:
 	var p := Player.caller(self)
-	if not p or p.state != Player.ABOARD or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
+	if not p or p.state > Player.ABOARD or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
 		return
 	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
-	spawn(species, kg, p.boat_id, Vector3(p.pos.x * 0.6, p.boat.deck.floor_y, p.pos.z))
+	if p.state == Player.ABOARD:
+		spawn(species, kg, p.boat_id, Vector3(p.pos.x * 0.6, p.boat.deck.floor_y, p.pos.z))
+	else:
+		spawn(species, kg, -1, Vector3(p.pos.x, World.instance.ground_height(p.pos.x, p.pos.z), p.pos.z))
 
 
 func held_id(p: Player) -> int:
@@ -210,7 +234,7 @@ func _physics_process(dt: float) -> void:
 		var it: Dictionary = all[id]
 		if it.holder != 0:
 			if it.kind == LANTERN and Player.all.has(it.holder):
-				swing(it, Player.all[it.holder], dt)
+				swing(it, hand(Player.all[it.holder]) * (Vector3.UP * CORD), dt)
 			if multiplayer.is_server():
 				follow_holder(id, it)
 		elif it.boat >= 0:
@@ -223,9 +247,18 @@ func hand(p: Player) -> Transform3D:
 	return p.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.3, p.eye_height() - 0.65, -0.6))
 
 
-# A pendulum hung from the hand: walking, turning, jumping and the boat all set it going. Only for show.
-func swing(it: Dictionary, p: Player, dt: float) -> void:
-	var grip := hand(p) * (Vector3.UP * CORD)
+# A rod in the hand, pulled down by what is on the line.
+func rod(p: Player) -> Transform3D:
+	return hand(p) * Transform3D(Basis(Vector3.RIGHT, 0.5 - 0.6 * minf(p.tension / Fishing.LINE_LIMIT, 1.0)), Vector3.ZERO)
+
+
+func tip(p: Player) -> Vector3:
+	return rod(p) * Vector3(0, 0.03, -1.35)
+
+
+# A pendulum hung from a hand or a hook: walking, turning, jumping and the boat all set it going. Only for
+# show.
+func swing(it: Dictionary, grip: Vector3, dt: float) -> void:
 	if not it.has("grip") or grip.distance_to(it.grip) > 1.0:
 		it.grip = grip
 		it.foot = grip + Vector3.DOWN * CORD
@@ -253,19 +286,47 @@ func follow_holder(id: int, it: Dictionary) -> void:
 
 func slide(id: int, it: Dictionary, dt: float) -> void:
 	var b := Boat.fleet[it.boat]
+	if multiplayer.is_server():
+		if b.sunk:
+			remove.rpc(id)
+			return
+		if it.kind == LANTERN and b.global_basis.y.y < CAPSIZED:
+			go_overboard(id, it, b)
+			return
+	if it.hook >= 0:
+		swing(it, b.to_global(b.hooks[it.hook]), dt)
+		return
 	var was_moving: bool = it.vel != Vector3.ZERO
 	var res := Deck.slide_step(Vector2(it.pos.x, it.pos.z), Vector2(it.vel.x, it.vel.z), b.global_basis, dt)
 	it.pos = Vector3(res[0].x, b.deck.floor_y, res[0].y)
 	it.vel = Vector3(res[1].x, 0.0, res[1].y)
+	var out := not b.deck.contains(it.pos.x, it.pos.z)
+	if out and it.kind == LANTERN:
+		# The side of the boat stops it, or breaks it.
+		var hard: bool = it.vel.length() > EDGE_SMASH
+		var edge: Vector2 = b.deck.nearest_edge(it.pos.x, it.pos.z)[0]
+		it.pos = Vector3(edge.x, b.deck.floor_y, edge.y)
+		it.vel = Vector3.ZERO
+		if hard and multiplayer.is_server():
+			smash(id, b, it.pos)
+		return
 	if not multiplayer.is_server():
 		return
-	if b.sunk:
-		remove.rpc(id)
-	elif not b.deck.contains(it.pos.x, it.pos.z):
-		var at := b.to_global(it.pos)
-		move(id, 0, -1, at, b.point_velocity(at) + b.global_basis * it.vel)
+	if out:
+		go_overboard(id, it, b)
 	elif was_moving and it.vel == Vector3.ZERO:
 		move(id, 0, it.boat, it.pos)
+
+
+func go_overboard(id: int, it: Dictionary, b: Boat) -> void:
+	var at := b.to_global(it.pos)
+	# The nudge gets it falling even from a boat that lies still.
+	move(id, 0, -1, at, b.point_velocity(at) + b.global_basis * it.vel + Vector3.DOWN * 0.1)
+
+
+func smash(id: int, b: Boat, at: Vector3) -> void:
+	remove.rpc(id)
+	b.ignite(at)
 
 
 func fly(id: int, it: Dictionary, dt: float) -> void:
@@ -292,7 +353,7 @@ func fly(id: int, it: Dictionary, dt: float) -> void:
 func over(p: Vector3, ahead := 0.0) -> int:
 	for b in Boat.fleet:
 		var l := b.to_local(p - b.linear_velocity * ahead)
-		if b.sunk or not b.deck.contains(l.x, l.z) or l.y > b.deck.gunwale_y or l.y < b.deck.keel_y - 0.3:
+		if b.sunk or b.global_basis.y.y < CAPSIZED or not b.deck.contains(l.x, l.z) or l.y > b.deck.gunwale_y or l.y < b.deck.keel_y - 0.3:
 			continue
 		# Inside the hull: the sea outside may be higher than the deck.
 		return b.id if l.y <= b.deck.floor_y else AIR
@@ -306,8 +367,7 @@ func land_aboard(id: int, it: Dictionary, b: Boat, l: Vector3) -> void:
 	var hit: Vector3 = it.vel - b.point_velocity(it.pos)
 	var at := Vector3(l.x, b.deck.floor_y, l.z)
 	if it.kind == LANTERN and hit.length() > SMASH_SPEED:
-		remove.rpc(id)
-		b.ignite(at)
+		smash(id, b, at)
 		return
 	var skid := b.global_basis.inverse() * hit
 	move(id, 0, b.id, at, Vector3(skid.x, 0.0, skid.z))
@@ -352,6 +412,12 @@ func build(kind: int, kg: float) -> Node3D:
 	return node
 
 
+# A swinging lantern, hung from where its hand or hook is now.
+func dangle(it: Dictionary, grip: Vector3, heading: float) -> Transform3D:
+	var down: Vector3 = (it.foot - it.grip).normalized()
+	return Transform3D(Basis(Quaternion(Vector3.DOWN, down)) * Basis(Vector3.UP, heading), grip + down * CORD)
+
+
 func _process(_delta: float) -> void:
 	for id: int in all:
 		var it: Dictionary = all[id]
@@ -359,10 +425,12 @@ func _process(_delta: float) -> void:
 		if it.holder != 0:
 			var p: Player = Player.all.get(it.holder)
 			if p and it.has("grip"):
-				var hang: Vector3 = (it.foot - it.grip).normalized()
-				node.global_transform = Transform3D(Basis(Quaternion(Vector3.DOWN, hang)) * p.global_basis, hand(p) * (Vector3.UP * CORD) + hang * CORD)
+				node.global_transform = dangle(it, hand(p) * (Vector3.UP * CORD), p.global_rotation.y)
 			elif p:
-				node.global_transform = hand(p) * Transform3D(Basis(Vector3.RIGHT, 0.5 if it.kind == ROD else 0.0), Vector3.ZERO)
+				node.global_transform = rod(p) if it.kind == ROD else hand(p)
+		elif it.hook >= 0 and it.has("grip"):
+			var b := Boat.fleet[it.boat]
+			node.global_transform = dangle(it, b.to_global(b.hooks[it.hook]), b.global_rotation.y)
 		elif it.boat >= 0:
 			node.global_transform = Boat.fleet[it.boat].global_transform * Transform3D(Basis.IDENTITY, it.pos)
 		else:

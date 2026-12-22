@@ -2,7 +2,6 @@ class_name HUD extends CanvasLayer
 
 const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\ng  hold, throw\nq  put down\nesc  menu"
 const HOW_TO := {
-	Items.ROD: "hold to cast. click on the !. hold to reel.",
 	Items.BUCKET: "click to bail. puts out fires.",
 	Items.LANTERN: "flammable.",
 }
@@ -110,10 +109,11 @@ func _process(_delta: float) -> void:
 		return
 	prompt.text = p.prompt
 	var held := game.items.held_by(p.peer)
-	hands.text = "%s\n%s" % [Items.title(held), HOW_TO.get(held.kind, "")] if held else ""
+	hands.text = "%s\n%s" % [Items.title(held), p.fishing.hint() if held.kind == Items.ROD else HOW_TO.get(held.kind, "")] if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
+	tension.modulate = Color(1.0, 0.35, 0.25) if p.tension > 0.75 * Fishing.LINE_LIMIT else Color.WHITE
 	status.text = status_text(p)
 	info.text = info_text(p)
 	var eye := p.camera.global_position

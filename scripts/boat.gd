@@ -19,6 +19,8 @@ const HEAD_HEIGHT := 1.7  # a boom higher than this above the deck clears everyo
 const FIRE_GROWTH := 1.0 / 25.0  # per s
 const BURN_RATE := 1.0 / 60.0  # per s, fully ablaze
 const DOUSE := 0.12  # fire put out by one bucket
+const HOOK_UP := 1.6  # m above the deck
+const HOOK_OUT := 0.22  # m ahead of the mast, clear of the boom
 
 static var fleet: Array[Boat] = []
 
@@ -31,6 +33,7 @@ var hull_inertia: Vector3
 # Post name -> boat-local (x, z). "tiller", "board", "moor", "halyard:<mast>", "sheet:<sail>", and for
 # headsails "port:<sail>" and "starboard:<sail>".
 var places := {}
+var hooks: Array[Vector3] = []  # boat-local, one on each mast, for lanterns
 
 var net_pos := Vector3.ZERO
 var net_rot := Quaternion.IDENTITY
@@ -72,6 +75,7 @@ func _init(kind := Fleet.DINGHY) -> void:
 	}
 	for i in spec.masts.size():
 		places["halyard:%d" % i] = Vector2(-0.3 * deck.half_width, spec.masts[i].x)
+		hooks.append(Vector3(0, deck.floor_y + HOOK_UP, spec.masts[i].x - HOOK_OUT))
 	for i in spec.sails.size():
 		var s: Dictionary = spec.sails[i]
 		if s.has("tack"):

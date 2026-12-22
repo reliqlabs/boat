@@ -18,6 +18,8 @@ func _ready() -> void:
 	test_no_free_jump_from_a_post()
 	test_the_dock_burns()
 	test_throws_land_where_the_arc_says()
+	test_fish_can_be_caught()
+	test_lanterns_hang_slide_and_break()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -210,5 +212,107 @@ func test_throws_land_where_the_arc_says() -> void:
 		var end := items.world_pos(items.all[id])
 		check((items.all[id].boat >= 0) == (aim[0] == "boat"), "the throw at the %s lands on it" % aim[0])
 		check(end.distance_to(path[-1]) < 0.35, "it lands %.2f m from the end of the arc" % end.distance_to(path[-1]))
+	for node in get_children():
+		node.free()
+
+
+func click(down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+
+
+# With the real mouse button, from the dock and from a boat: cast, wait, strike, and reel while the line holds.
+func test_fish_can_be_caught() -> void:
+	seed(3)
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var berth: Array = Fleet.BERTHS[4]
+	var boat := Boat.new(berth[0])
+	add_child(boat)
+	boat.reset(world.berth(berth[1], berth[2], boat.spec.beam))
+	var items := Items.new()
+	add_child(items)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	for place: String in ["dock", "boat"]:
+		player.respawn()
+		player.pos = world.dock_point(34.0, 0.0)
+		if place == "boat":
+			player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 0.2))
+			player.yaw = PI / 2.0 if boat.to_local(world.dock_point(berth[2], 0.0)).x > 0.0 else -PI / 2.0
+		items.clear()
+		var id := items.next_id
+		items.spawn(Items.ROD, 1.0, -1, player.feet())
+		items.move(id, 1, -1, player.feet())
+		var fishing := player.fishing
+		var ticks := 0
+		while items.best.is_empty() and ticks < 60 * 300:
+			match fishing.state:
+				Fishing.IDLE, Fishing.BITE:
+					click(ticks % 2 == 0)
+				Fishing.CHARGING:
+					click(fishing.charge < 0.5)
+				Fishing.FIGHT:
+					click(player.tension < 450.0)
+				_:
+					click(false)
+			player._physics_process(1.0 / 60.0)
+			ticks += 1
+		click(false)
+		check(not items.best.is_empty(), "a fish can be caught from the %s" % place)
+		check(items.all.values().any(func(it: Dictionary) -> bool: return it.kind < Items.ROD and it.boat == (boat.id if place == "boat" else -1)), "the catch lies on the %s" % place)
+	for node in get_children():
+		node.free()
+
+
+func test_lanterns_hang_slide_and_break() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new(Fleet.KETCH)
+	add_child(boat)
+	var items := Items.new()
+	add_child(items)
+	items.stock()
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	var lanterns := func() -> Array: return items.all.keys().filter(func(id: int) -> bool: return items.all[id].kind == Items.LANTERN)
+	var run := func(seconds: float) -> void:
+		for i in int(seconds * 60.0):
+			items._physics_process(1.0 / 60.0)
+	check(lanterns.call().size() == boat.hooks.size() and lanterns.call().all(func(id: int) -> bool: return items.all[id].hook >= 0), "every lantern starts on a hook")
+
+	var id: int = lanterns.call()[0]
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, boat.hooks[0].z - 0.5))
+	items.take(id)
+	check(items.held_by(1) == items.all[id] and items.hook_free(boat, 0), "a lantern comes off its hook")
+	items.hang(1)
+	check(items.all[id].holder == 1, "no hanging it on a hook that is taken or out of reach")
+	items.hang(0)
+	check(items.all[id].hook == 0 and items.all[id].holder == 0, "and goes back on")
+
+	boat.global_basis = Basis(Vector3.BACK, deg_to_rad(45.0))
+	run.call(3.0)
+	check(items.all[id].hook == 0 and boat.fire == 0.0, "a hung lantern rides out a heel")
+	boat.global_basis = Basis.IDENTITY
+	items.take(id)
+	items.put_down()
+	boat.global_basis = Basis(Vector3.BACK, deg_to_rad(23.0))
+	run.call(6.0)
+	check(items.all.has(id) and boat.fire == 0.0 and absf(absf(items.all[id].pos.x) - boat.deck.half_beam(items.all[id].pos.z)) < 0.05, "a slow slide leaves it against the side")
+	items.move(id, 0, boat.id, Vector3(0.0, boat.deck.floor_y, 0.0))
+	boat.global_basis = Basis(Vector3.BACK, deg_to_rad(42.0))
+	run.call(3.0)
+	check(not items.all.has(id) and boat.fire > 0.0, "a hard one breaks it and starts a fire")
+	boat.global_basis = Basis(Vector3.BACK, deg_to_rad(120.0))
+	boat.global_position = Vector3(3000.0, 0.5, 3000.0)
+	run.call(3.0)
+	check(lanterns.call().is_empty(), "a capsized boat loses its lanterns")
 	for node in get_children():
 		node.free()

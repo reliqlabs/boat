@@ -52,6 +52,7 @@ var climb_t := 0.0
 var bail_t := 0.0
 var aim := ""  # station name E would use
 var aim_item := 0  # item id E would pick up
+var aim_hook := -1  # hook E would hang a lantern on
 var note := ""  # short HUD message
 var note_t := 0.0
 var fishing := Fishing.new(self)
@@ -61,6 +62,7 @@ var arc: ThrowArc
 var body: Figure
 var label := Label3D.new()
 var float_mesh: MeshInstance3D  # the bobber
+var line_mesh: MeshInstance3D
 var camera: Camera3D
 var shown_pos := Vector3.ZERO
 var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
@@ -95,8 +97,13 @@ func _ready() -> void:
 	add_child(body)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
-	float_mesh = Greybox.add(self, Greybox.box(Vector3(0.16, 0.16, 0.16)), Color(0.9, 0.2, 0.1))
+	var cork := Blocks.new()
+	cork.lay(Vector3(0.17, 0.18, 0.17), Vector3(0, 0.02, 0), Color(0.95, 0.95, 0.90))
+	cork.lay(Vector3(0.18, 0.18, 0.18), Vector3(0, 0.19, 0), Color(0.90, 0.16, 0.10))
+	float_mesh = cork.build(self)
 	float_mesh.top_level = true
+	line_mesh = Greybox.add(self, Greybox.box(Vector3.ONE), Color(0.92, 0.92, 0.88))
+	line_mesh.top_level = true
 	if not is_multiplayer_authority():
 		return
 	mine = self
@@ -165,22 +172,37 @@ func _process(delta: float) -> void:
 		shown_pos = shown_pos.lerp(pos, 1.0 - exp(-12.0 * delta))
 	shown_frame = frame
 	global_transform = Transform3D(Basis(Vector3.UP, heading()), boat.to_global(shown_pos) if is_on_boat() else shown_pos)
-	float_mesh.visible = bobber.is_finite()
-	if float_mesh.visible:
-		float_mesh.global_position = bobber
+	draw_line()
 	if camera:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch
 		var held := Items.instance.held_by(peer)
 		aiming = aiming and not paused and not held.is_empty()
-		arc.visible = aiming
-		if aiming:
+		var casting := fishing.state == Fishing.CHARGING
+		arc.visible = aiming or casting
+		if casting:
+			arc.trace(fishing.arc(), camera.global_position)
+		elif aiming:
 			arc.trace(Items.instance.flight(self, held.kg), camera.global_position)
 		return
 	body.animate(self, shown_pos, delta)
 	body.visible = state != DEAD
 	label.position.y = Figure.TALL - body.sink + 0.3
 	label.text = display_name
+
+
+func draw_line() -> void:
+	float_mesh.visible = bobber.is_finite()
+	line_mesh.visible = false
+	if not float_mesh.visible:
+		return
+	float_mesh.global_position = bobber
+	var tip := Items.instance.tip(self)
+	var run := bobber + Vector3.UP * 0.25 - tip
+	if run.length() > 0.1:
+		var side := Vector3.RIGHT if absf(run.normalized().y) > 0.99 else Vector3.UP
+		line_mesh.visible = true
+		line_mesh.global_transform = Transform3D(Basis.looking_at(run, side) * Basis.from_scale(Vector3(0.014, 0.014, run.length())), tip + run / 2.0)
 
 
 # shortcut: hardcoded keys, move to InputMap when adding rebinding or controller support
@@ -259,6 +281,7 @@ func _physics_process(dt: float) -> void:
 	prompt = ""
 	aim = ""
 	aim_item = 0
+	aim_hook = -1
 	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not in_water
@@ -285,6 +308,8 @@ func interact() -> void:
 		boat.req_station.rpc_id(1, station)
 	elif aim_item != 0:
 		Items.instance.take.rpc_id(1, aim_item)
+	elif aim_hook >= 0:
+		Items.instance.hang.rpc_id(1, aim_hook)
 
 
 func say(text: String) -> void:
@@ -321,7 +346,16 @@ func pick_target() -> void:
 				nearest = angle
 				aim = station
 				prompt = boat.post_prompt(station)
-	if Items.instance.held_by(peer):
+	var held := Items.instance.held_kind(peer)
+	if held == Items.LANTERN and state == ABOARD:
+		for i in boat.hooks.size():
+			var angle := aim_angle(boat.to_global(boat.hooks[i] + Vector3.DOWN * 0.15))
+			if angle < nearest and Items.instance.hook_free(boat, i):
+				nearest = angle
+				aim = ""
+				aim_hook = i
+				prompt = "e  hang lantern"
+	if held >= 0:
 		return
 	var here := feet()
 	for id: int in Items.instance.all:
@@ -360,7 +394,10 @@ func use_item(dt: float) -> void:
 	elif fishing.state != Fishing.IDLE:
 		fishing.stop()
 	if throws_water():
-		boat.bail.rpc_id(1)
+		if state == ABOARD:
+			boat.bail.rpc_id(1)
+		else:
+			PierFire.instance.douse.rpc_id(1)
 
 
 func throws_water() -> bool:
@@ -457,6 +494,11 @@ func tick_world(dt: float) -> void:
 	if not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01:
 		var step := move_dir() * walk_speed() * dt
 		pos += Vector3(step.x, 0.0, step.y)
+	if not in_water and vy == 0.0:
+		# A big enough fish drags its angler off the pier.
+		var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Basis.IDENTITY, dt, fishing.drag())
+		pos = Vector3(res[0].x, pos.y, res[0].y)
+		slide_vel = res[1]
 	vy -= 9.8 * dt
 	pos.y += vy * dt
 	var ground := World.instance.ground_height(pos.x, pos.z)
@@ -472,14 +514,16 @@ func tick_world(dt: float) -> void:
 	if not in_water:
 		sink_t = 0.0
 		pick_target()
-		if throws_water():
-			PierFire.instance.douse.rpc_id(1)
+		use_item(dt)
 		var fall := -vy
 		if not jumped:
 			board_at(pos)
 		elif fall > 0.0 and board_at(pos, true):
 			boat.thump.rpc_id(1, pos, MASS * fall)
 		return
+	if fishing.state != Fishing.IDLE:
+		fishing.stop()
+	slide_vel = Vector2.ZERO
 	jumped = false
 	sink_t += dt
 	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)
