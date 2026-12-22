@@ -8,6 +8,7 @@ const FINEST := 0.5  # m
 const LEVELS := 9
 const FOAM_LEVELS := 6
 const DEEP := 3.0
+const OVERLAP := 1.08  # block width against spacing, or the sea bed shows through the seams
 
 var patches: Array[Dictionary] = []  # {block, nodes, paints}
 
@@ -16,7 +17,7 @@ func _ready() -> void:
 	for level in LEVELS:
 		var block := FINEST * pow(2.0, level)
 		var patch := {block = block, nodes = [], paints = []}
-		add_layer(patch, level, Vector3(block * 0.97, DEEP, block * 0.97), -DEEP / 2.0, 1, false)
+		add_layer(patch, level, Vector3(block * OVERLAP, DEEP, block * OVERLAP), -DEEP / 2.0, 1, false)
 		if level < FOAM_LEVELS:
 			var cap := maxf(block * 0.5, 0.4)
 			add_layer(patch, level, Vector3(cap, cap * 0.4 + 0.04, cap * 0.85), 0.0, 2, true)
@@ -68,8 +69,11 @@ func _process(_delta: float) -> void:
 	var inverses := []
 	var hulls: Array[Vector4] = []
 	for boat in Boat.fleet:
+		# Rolled this far, or full, the sea is inside the hull too.
+		if boat.sunk or boat.global_basis.y.y < 0.35 or boat.bilge > 0.8 * boat.hydro.max_bilge:
+			continue
 		inverses.append(Projection(boat.global_transform.affine_inverse()))
-		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, 0.0))
+		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
 	var finer := Vector4.ZERO
 	for patch in patches:
 		# Snapping to the next patch's blocks makes the edges meet exactly.

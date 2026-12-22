@@ -15,11 +15,11 @@ uniform vec3 shelter; // Sea.HARBOUR
 uniform vec3 albedo : source_color;
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
-// Hulls are cut out of the sea, or it would show inside their cockpits.
+// The inside of each floating hull is cut out of the sea, or it would show in the cockpit.
 const int MAX_BOATS = 8;
 uniform int boat_count = 0;
 uniform mat4 boat_inverse[MAX_BOATS];
-uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale height
+uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale and keel height
 uniform vec2 profile[6]; // Deck.PROFILE
 
 varying vec3 world;
@@ -93,6 +93,8 @@ void vertex() {
 		lift += sin(wind.w * 1.4 + own * 2.3) * 0.02 * chop;
 		float light = mix(0.82, 1.22, hash(cell + 3.0)) + 0.35 * wave.x * wave_scale * open;
 		tint = albedo * light;
+		// Overlapping blocks at one height would flicker.
+		lift += (hash(cell + 13.0) - 0.5) * 0.03;
 	}
 	VERTEX = vec3(centre.x, origin.y + lift, centre.y) + local;
 	VERTEX.y += dot(local.xz, slope) * 0.8;
@@ -111,7 +113,7 @@ void fragment() {
 		vec3 p = (boat_inverse[n] * vec4(world, 1.0)).xyz;
 		float z = p.z / hull[n].x;
 		float x = abs(p.x) / hull[n].y;
-		if (abs(z) > 0.99 || x > 1.0 || p.y > hull[n].z || p.y < -4.0) {
+		if (abs(z) > 0.99 || x > 1.0 || p.y > hull[n].z || p.y < hull[n].w) {
 			continue;
 		}
 		for (int i = 1; i < 6; i++) {
