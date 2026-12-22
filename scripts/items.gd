@@ -9,8 +9,12 @@ const REACH := 2.0
 const CORD := 0.36  # m from the hand to the foot of a hanging lantern
 const CARRY := 0.7  # share of the hand's movement a lantern simply follows; the rest makes it swing
 const STRIDE := 6.0  # rad/s
+const THROW := 9.0  # m/s, for something weightless
 const SMASH_SPEED := 3.0  # m/s, a lantern landing harder than this breaks
 const FISH_COLORS := [Color(0.65, 0.70, 0.75), Color(0.25, 0.45, 0.50), Color(0.50, 0.45, 0.30), Color(0.15, 0.20, 0.40), Color(0.75, 0.75, 0.80)]
+
+# What a flying thing is over the edge of; a boat is its fleet index.
+enum { AIR = -3, SEA, LAND }
 
 static var instance: Items
 
@@ -130,11 +134,36 @@ func throw_held(dir: Vector3) -> void:
 	var id := held_id(p)
 	if id == 0 or not dir.is_finite() or dir.is_zero_approx():
 		return
-	dir = dir.normalized()
-	var vel: Vector3 = dir * 9.0 / (1.0 + all[id].kg / 8.0)
+	var from := launch(p, all[id].kg, dir.normalized())
+	move(id, 0, -1, from[0], from[1])
+
+
+# [position, velocity] of something leaving a player's right hand. Off to the side, so the arc of a throw
+# does not hide behind itself.
+func launch(p: Player, kg: float, dir: Vector3) -> Array:
+	var vel := dir * THROW / (1.0 + kg / 8.0)
 	if p.is_on_boat():
 		vel += p.boat.linear_velocity
-	move(id, 0, -1, p.feet() + Vector3.UP * p.eye_height() * 0.85 + dir * 0.3, vel)
+	return [p.feet() + Vector3.UP * p.eye_height() * 0.85 + dir * 0.3 + dir.cross(Vector3.UP).normalized() * 0.35, vel]
+
+
+# The way a throw would go, down to where it lands. If that is on a boat, it is drawn as seen from the
+# boat, which moves on in the meantime.
+func flight(p: Player, kg: float) -> PackedVector3Array:
+	var from := launch(p, kg, p.look_dir())
+	var tick := 1.0 / Engine.physics_ticks_per_second
+	var path := PackedVector3Array()
+	for n in range(0, 300, 2):
+		var t := n * tick
+		var at: Vector3 = from[0] + from[1] * t + Vector3.DOWN * 4.9 * t * (t + tick)
+		path.append(at)
+		var on := over(at, t)
+		if on >= 0:
+			for i in path.size():
+				path[i] -= Boat.fleet[on].linear_velocity * i * 2.0 * tick
+		if on != AIR:
+			break
+	return path
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -244,24 +273,33 @@ func fly(id: int, it: Dictionary, dt: float) -> void:
 	it.pos += it.vel * dt
 	if not multiplayer.is_server():
 		return
+	var on := over(it.pos)
+	if on >= 0:
+		land_aboard(id, it, Boat.fleet[on], Boat.fleet[on].to_local(it.pos))
+	elif on == SEA:
+		remove.rpc(id)
+	elif on == LAND:
+		var ground := World.instance.ground_height(it.pos.x, it.pos.z)
+		if it.kind == LANTERN and it.vel.length() > SMASH_SPEED:
+			if ground == World.PIER_TOP:
+				PierFire.instance.light_at(it.pos)
+			remove.rpc(id)
+		else:
+			move(id, 0, -1, Vector3(it.pos.x, ground, it.pos.z))
+
+
+# What something at a point has come down on. The boats may be taken some seconds further on their way.
+func over(p: Vector3, ahead := 0.0) -> int:
 	for b in Boat.fleet:
-		var l := b.to_local(it.pos)
+		var l := b.to_local(p - b.linear_velocity * ahead)
 		if b.sunk or not b.deck.contains(l.x, l.z) or l.y > b.deck.gunwale_y or l.y < b.deck.keel_y - 0.3:
 			continue
 		# Inside the hull: the sea outside may be higher than the deck.
-		if l.y <= b.deck.floor_y:
-			land_aboard(id, it, b, l)
-		return
-	var ground := World.instance.ground_height(it.pos.x, it.pos.z)
-	if it.pos.y > maxf(ground, Sea.height(it.pos.x, it.pos.z)):
-		return
-	# Gone for good: into the sea, or a lantern smashed on the ground.
-	if it.pos.y > ground or (it.kind == LANTERN and it.vel.length() > SMASH_SPEED):
-		if it.pos.y <= ground and ground == World.PIER_TOP:
-			PierFire.instance.light_at(it.pos)
-		remove.rpc(id)
-	else:
-		move(id, 0, -1, Vector3(it.pos.x, ground, it.pos.z))
+		return b.id if l.y <= b.deck.floor_y else AIR
+	var ground := World.instance.ground_height(p.x, p.z)
+	if p.y > maxf(ground, Sea.height(p.x, p.z)):
+		return AIR
+	return SEA if p.y > ground else LAND
 
 
 func land_aboard(id: int, it: Dictionary, b: Boat, l: Vector3) -> void:

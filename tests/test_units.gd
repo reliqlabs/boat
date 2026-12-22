@@ -17,6 +17,7 @@ func _ready() -> void:
 	test_day()
 	test_no_free_jump_from_a_post()
 	test_the_dock_burns()
+	test_throws_land_where_the_arc_says()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -173,5 +174,41 @@ func test_the_dock_burns() -> void:
 	check(items.all[2].vel != Vector3.ZERO, "what lay on the dock falls in")
 	var beach := world.landing()
 	check(beach.y > 0.0 and beach.y == world.ground_height(beach.x, beach.z), "players then start on the beach, at %.2f m" % beach.y)
+	for node in get_children():
+		node.free()
+
+
+func test_throws_land_where_the_arc_says() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new(Fleet.BERTHS[4][0])
+	add_child(boat)
+	boat.reset(world.berth(Fleet.BERTHS[4][1], Fleet.BERTHS[4][2], boat.spec.beam))
+	boat.linear_velocity = Vector3.ZERO
+	var items := Items.new()
+	add_child(items)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	var from := world.dock_point(Fleet.BERTHS[4][2], 0.0)
+	var aboard := boat.global_position - from
+	var out: Vector2 = world.islands[0].out
+	for aim: Array in [["dock", Vector3(out.x, 0, out.y), 0.3], ["boat", aboard, -0.6]]:
+		player.pos = from
+		player.yaw = atan2(-aim[1].x, -aim[1].z)
+		player.pitch = aim[2]
+		var id := items.next_id
+		items.spawn(Items.BUCKET, 1.5, -1, from)
+		items.move(id, 1, -1, from)
+		var path := items.flight(player, 1.5)
+		items.throw_held(player.look_dir())
+		var ticks := 0
+		while items.all[id].boat == -1 and items.all[id].vel != Vector3.ZERO and ticks < 300:
+			items.fly(id, items.all[id], 1.0 / 60.0)
+			ticks += 1
+		var end := items.world_pos(items.all[id])
+		check((items.all[id].boat >= 0) == (aim[0] == "boat"), "the throw at the %s lands on it" % aim[0])
+		check(end.distance_to(path[-1]) < 0.35, "it lands %.2f m from the end of the arc" % end.distance_to(path[-1]))
 	for node in get_children():
 		node.free()

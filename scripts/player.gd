@@ -55,6 +55,8 @@ var aim_item := 0  # item id E would pick up
 var note := ""  # short HUD message
 var note_t := 0.0
 var fishing := Fishing.new(self)
+var aiming := false  # G is down; letting go throws
+var arc: ThrowArc
 
 var body: Figure
 var label := Label3D.new()
@@ -104,6 +106,8 @@ func _ready() -> void:
 	camera.far = 3000.0
 	add_child(camera)
 	camera.make_current()
+	arc = ThrowArc.new()
+	add_child(arc)
 	display_name = Net.steam.getPersonaName() if Net.steam else "player %s" % name
 	respawn()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -167,6 +171,11 @@ func _process(delta: float) -> void:
 	if camera:
 		camera.position.y = eye_height()
 		camera.rotation.x = pitch
+		var held := Items.instance.held_by(peer)
+		aiming = aiming and not paused and not held.is_empty()
+		arc.visible = aiming
+		if aiming:
+			arc.trace(Items.instance.flight(self, held.kg), camera.global_position)
 		return
 	body.animate(self, shown_pos, delta)
 	body.visible = state != DEAD
@@ -229,6 +238,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		yaw = wrapf(yaw - event.screen_relative.x * LOOK_SPEED, -PI, PI)
 		pitch = clampf(pitch - event.screen_relative.y * LOOK_SPEED, -deg_to_rad(85), deg_to_rad(85))
+	elif event is InputEventKey and not event.pressed and event.physical_keycode == KEY_G and aiming:
+		aiming = false
+		Items.instance.throw_held.rpc_id(1, look_dir())
 	elif event is InputEventKey and event.pressed and not event.echo and state != DEAD:
 		match event.physical_keycode:
 			KEY_E:
@@ -236,7 +248,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE:
 				jump()
 			KEY_G:
-				Items.instance.throw_held.rpc_id(1, look_dir())
+				aiming = true
 			KEY_Q:
 				Items.instance.put_down.rpc_id(1)
 
