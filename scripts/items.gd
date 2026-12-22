@@ -26,7 +26,7 @@ func _enter_tree() -> void:
 static func title(it: Dictionary) -> String:
 	if it.kind >= ROD:
 		return GEAR[it.kind][0]
-	return "%s (%.1f kg)" % [Fish.KINDS[it.kind].name, it.kg]
+	return "%s, %.1f kg" % [Fish.KINDS[it.kind].name, it.kg]
 
 
 func held_by(peer: int) -> Dictionary:

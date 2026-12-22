@@ -1,10 +1,10 @@
 class_name HUD extends CanvasLayer
 
-const KEYS := "WASD  move\nMouse  look\nCtrl  crouch\nSpace  jump\nE  use / pick up / climb\nG  throw\nQ  put down\nEsc  menu"
+const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\ng  throw\nq  put down\nesc  menu"
 const HOW_TO := {
-	Items.ROD: "Left mouse: hold to cast, click on \"!\", hold to reel. Right mouse: cancel",
-	Items.BUCKET: "Left mouse: bail water or douse fire",
-	Items.LANTERN: "Lights the dark. Smashes and burns if thrown",
+	Items.ROD: "hold to cast. click on the !. hold to reel.",
+	Items.BUCKET: "click to bail. puts out fires.",
+	Items.LANTERN: "flammable.",
 }
 
 var game: Game
@@ -72,15 +72,15 @@ func build_panel() -> void:
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 180
 	panel.add_child(box)
-	add_button(box, "Resume", toggle_pause)
+	add_button(box, "resume", toggle_pause)
 	if Net.steam and Net.lobby_id != 0:
-		add_button(box, "Invite friends", Net.invite)
+		add_button(box, "invite", Net.invite)
 	if multiplayer.is_server():
-		add_button(box, "New sea", func() -> void:
+		add_button(box, "new sea", func() -> void:
 			game.new_run()
 			toggle_pause())
-	add_button(box, "Leave", Net.leave)
-	add_button(box, "Quit", get_tree().quit)
+	add_button(box, "leave", Net.leave)
+	add_button(box, "quit", get_tree().quit)
 
 
 func add_button(box: Container, text: String, action: Callable) -> void:
@@ -106,11 +106,11 @@ func _process(_delta: float) -> void:
 	dot.position = (tint.size - dot.size) / 2.0
 	var p := Player.mine
 	if not p:
-		status.text = "Connecting..."
+		status.text = "connecting."
 		return
 	prompt.text = p.prompt
 	var held := game.items.held_by(p.peer)
-	hands.text = "Holding: %s\n%s" % [Items.title(held), HOW_TO.get(held.kind, "")] if held else ""
+	hands.text = "%s\n%s" % [Items.title(held), HOW_TO.get(held.kind, "")] if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
@@ -127,27 +127,30 @@ func _process(_delta: float) -> void:
 
 func status_text(p: Player) -> String:
 	if game.all_sunk():
-		return "Every boat has sunk. Host: press N for a new sea"
+		return "no boats left. %s" % ("n for a new sea." if multiplayer.is_server() else "ask the host for a new sea.")
 	if p.state == Player.DEAD:
-		return "You drowned. Back on the dock in %d" % ceili(p.dead_t)
+		return "you drowned. %d." % ceili(p.dead_t)
 	if p.in_water:
-		return "You can't swim!"
+		return "you can't swim."
 	if p.is_on_boat() and p.boat.fire > 0.0:
-		return "The boat is on fire!"
+		return "fire."
 	return p.note if p.note_t > 0.0 else ""
 
 
 func info_text(p: Player) -> String:
 	var hour := DayCycle.hour()
-	var lines := ["%02d:%02d" % [int(hour), int(fmod(hour, 1.0) * 60.0)], "Players: %d" % game.players.get_child_count()]
+	var lines := ["%02d:%02d" % [int(hour), int(fmod(hour, 1.0) * 60.0)]]
+	var crowd := game.players.get_child_count()
+	if crowd > 1:
+		lines.append("%d players" % crowd)
 	if p.is_on_boat():
-		lines.append("Aboard: %s" % p.boat.spec.name)
+		lines.append("%s" % p.boat.spec.name)
 		if p.boat.bilge > 1.0:
-			lines.append("Water: %d kg" % roundi(p.boat.bilge))
+			lines.append("water %d kg" % roundi(p.boat.bilge))
 		var catch := game.items.all.values().filter(func(it: Dictionary) -> bool: return it.kind < Items.ROD and it.boat == p.boat_id)
 		if catch:
-			lines.append("Fish aboard: %d (%.1f kg)" % [catch.size(), catch.reduce(func(sum: float, it: Dictionary) -> float: return sum + it.kg, 0.0)])
+			lines.append("fish %d, %.1f kg" % [catch.size(), catch.reduce(func(sum: float, it: Dictionary) -> float: return sum + it.kg, 0.0)])
 	var best := game.items.best
 	if best:
-		lines.append("Best: %s %.1f kg" % [Fish.KINDS[best[0]].name, best[1]])
+		lines.append("best %s, %.1f kg" % [Fish.KINDS[best[0]].name, best[1]])
 	return "\n".join(lines)

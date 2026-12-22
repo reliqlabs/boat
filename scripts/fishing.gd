@@ -140,9 +140,9 @@ func fight(dt: float, reeling: bool) -> void:
 
 	over_t = maxf(0.0, over_t + (dt if angler.tension > LINE_LIMIT else -dt))
 	if over_t > SNAP_TIME:
-		stop("Line snapped")
+		stop("the line snapped.")
 	elif dist > SPOOL:
-		stop("Spooled")
+		stop("out of line.")
 	elif dist <= LAND_AT:
 		Items.instance.land_fish.rpc_id(1, species, mass)
 		stop()

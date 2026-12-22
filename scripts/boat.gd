@@ -259,18 +259,18 @@ func post_prompt(station: String) -> String:
 	var index := station.get_slice(":", 1).to_int()
 	match part:
 		"tiller":
-			return "E: take the tiller"
+			return "e  tiller"
 		"board":
-			return "E: raise centerboard" if board > 0.5 else "E: lower centerboard"
+			return "e  raise board" if board > 0.5 else "e  lower board"
 		"moor":
-			return "E: cast off" if moored else "E: moor"
+			return "e  cast off" if moored else "e  moor"
 		"halyard":
 			var here: Array = spec.sails.filter(func(s: Dictionary) -> bool: return s.mast == index).map(func(s: Dictionary) -> String: return s.name)
-			return "E: %s the %s" % ["lower" if hoists[index] > 0.5 else "raise", " and ".join(here)]
+			return "e  %s %s" % ["lower" if hoists[index] > 0.5 else "raise", ", ".join(here)]
 		"sheet":
-			return "E: take the %s sheet" % spec.sails[index].name
+			return "e  %s sheet" % spec.sails[index].name
 		_:
-			return "E: take the %s %s sheet" % [part, spec.sails[index].name]
+			return "e  %s %s sheet" % [part, spec.sails[index].name]
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")

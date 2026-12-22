@@ -48,8 +48,8 @@ func _ready() -> void:
 		for b in boats:
 			b.follow_host()
 		multiplayer.connected_to_server.connect(_on_connected)
-		multiplayer.connection_failed.connect(_on_lost.bind("Could not reach the host"))
-		multiplayer.server_disconnected.connect(_on_lost.bind("Host left"))
+		multiplayer.connection_failed.connect(_on_lost.bind("nobody there."))
+		multiplayer.server_disconnected.connect(_on_lost.bind("the host left."))
 
 
 func add_named(node: Node, node_name: String) -> void:

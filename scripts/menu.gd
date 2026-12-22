@@ -14,20 +14,20 @@ func _ready() -> void:
 	centre.add_child(box)
 
 	var title := Label.new()
-	title.text = ProjectSettings.get_setting("application/config/name")
+	title.text = ProjectSettings.get_setting("application/config/name").to_lower()
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 40)
 	box.add_child(title)
 
-	add_button(box, "Host game", Net.host_steam if Net.steam else Net.host_enet).grab_focus()
+	add_button(box, "host", Net.host_steam if Net.steam else Net.host_enet).grab_focus()
 	var address := LineEdit.new()
 	address.text = "127.0.0.1"
 	box.add_child(address)
-	add_button(box, "Join LAN", func() -> void: Net.join_enet(address.text.strip_edges()))
-	add_button(box, "Quit", get_tree().quit)
+	add_button(box, "join", func() -> void: Net.join_enet(address.text.strip_edges()))
+	add_button(box, "quit", get_tree().quit)
 
 	var hint := Label.new()
-	hint.text = "Steam friends: accept an invite or use Join Game in the friends list" if Net.steam else "Steam is not running: LAN only"
+	hint.text = "friends join through steam." if Net.steam else "no steam. lan only."
 	for label: Label in [hint, error_label]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

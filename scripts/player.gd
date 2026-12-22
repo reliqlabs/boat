@@ -103,7 +103,7 @@ func _ready() -> void:
 	camera.far = 3000.0
 	add_child(camera)
 	camera.make_current()
-	display_name = Net.steam.getPersonaName() if Net.steam else "Player %s" % name
+	display_name = Net.steam.getPersonaName() if Net.steam else "player %s" % name
 	respawn()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -333,7 +333,7 @@ func pick_target() -> void:
 			nearest = angle
 			aim = ""
 			aim_item = id
-			prompt = "E: pick up %s" % Items.title(it)
+			prompt = "e  take %s" % Items.title(it)
 
 
 func work_station(station: String) -> void:
@@ -341,14 +341,14 @@ func work_station(station: String) -> void:
 	pos = Vector3(at.x, boat.deck.floor_y, at.y)
 	slide_vel = Vector2.ZERO
 	var v := float(key(KEY_W)) - float(key(KEY_S))
-	prompt = "W: sheet in  S: ease  E: let go"
+	prompt = "w  in   s  out   e  let go"
 	if station == "tiller":
 		v = float(key(KEY_D)) - float(key(KEY_A))
-		prompt = "A/D: tiller  E: let go"
+		prompt = "a d  steer   e  let go"
 	else:
 		var index := station.get_slice(":", 1).to_int()
 		if v > 0.0 and boat.is_headsail(index) and boat.sides[index] == (1 if station.begins_with("port") else -1):
-			prompt = "The other %s sheet is still cleated" % boat.spec.sails[index].name
+			prompt = "the other %s sheet is cleated." % boat.spec.sails[index].name
 	boat.station_axis_in.rpc_id(1, station, v)
 
 
@@ -498,7 +498,7 @@ func flail_by_hull(b: Boat, l: Vector3) -> bool:
 		pos.z = pushed.z
 	if at.distance_to(Vector2(l.x, l.z)) > CLIMB_REACH:
 		return false
-	prompt = "Hold E: climb aboard"
+	prompt = "hold e to climb"
 	if key(KEY_E):
 		climb_t = 0.0
 		to_boat(b, CLIMB, Vector3(at.x, b.deck.gunwale_y - CLIMB_DROP, at.y))
@@ -509,7 +509,7 @@ func tick_climb(dt: float) -> void:
 	if not key(KEY_E) or boat.sunk:
 		to_world()
 		return
-	prompt = "Climbing..."
+	prompt = "climbing"
 	climb_t += dt
 	if climb_t < CLIMB_TIME:
 		return

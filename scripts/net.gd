@@ -70,7 +70,7 @@ func join_steam(id: int) -> void:
 
 func _on_lobby_created(result: int, id: int) -> void:
 	if result != STEAM_OK:
-		last_error = "Steam could not create a lobby (%d)" % result
+		last_error = "steam won't open a lobby (%d)." % result
 		return
 	lobby_id = id
 	enter({mode = "host", transport = "steam"})
@@ -80,7 +80,7 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: bool, response: int) 
 	if steam.getLobbyOwner(id) == steam.getSteamID():
 		return
 	if response != STEAM_OK:
-		last_error = "Could not join the lobby (%d)" % response
+		last_error = "can't join that lobby (%d)." % response
 		leave()
 		return
 	lobby_id = id
@@ -106,7 +106,7 @@ func open() -> bool:
 		peer = enet
 		err = enet.create_server(PORT, MAX_PLAYERS - 1) if hosting else enet.create_client(pending.address, PORT)
 	if err != OK:
-		last_error = "Could not %s: %s" % [pending.mode, error_string(err)]
+		last_error = "can't %s. %s." % [pending.mode, error_string(err).to_lower()]
 		leave.call_deferred()
 		return false
 	multiplayer.multiplayer_peer = peer
