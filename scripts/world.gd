@@ -126,8 +126,6 @@ func stack_blocks(isl: Dictionary) -> void:
 			var z: float = isl.pos.y + (j + 0.5 - across / 2.0) * BLOCK
 			var top := snappedf(raw_height(isl, x, z), STEP)
 			tops[j * across + i] = top
-			if top < -4.0:
-				continue
 			var skew := Basis(Vector3.UP, rng.randfn() * 0.035).scaled(Vector3(rng.randf_range(1.0, 1.06), 1.0, rng.randf_range(1.0, 1.06)))
 			spots.append(Transform3D(skew, Vector3(x, top, z)))
 			var tone := rng.randf_range(-0.12, 0.12)

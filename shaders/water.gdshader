@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode world_vertex_coords;
+render_mode world_vertex_coords, cull_disabled;
 
 // The sea is a field of blocks. Each rides the same sum of sines as Sea.height() at its centre and
 // tips with the slope there. The foam version draws the small white blocks of breaking crests.
@@ -13,6 +13,8 @@ uniform float breeze; // mean wind speed, m/s
 uniform vec2 harbour;
 uniform vec3 shelter; // Sea.HARBOUR
 uniform vec3 albedo : source_color;
+uniform bool under = false; // the camera is below the surface
+uniform vec3 skylight : source_color; // what filters down through the surface
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
 // The inside of each floating hull is cut out of the sea, or it would show in the cockpit.
@@ -24,6 +26,7 @@ uniform vec2 profile[6]; // Deck.PROFILE
 
 varying vec3 world;
 varying flat vec3 tint;
+varying float below; // m under the top of the block
 
 float hash(vec2 p) {
 	p = fract(p * vec2(0.1031, 0.1030));
@@ -96,6 +99,7 @@ void vertex() {
 		// Overlapping blocks at one height would flicker.
 		lift += (hash(cell + 13.0) - 0.5) * 0.03;
 	}
+	below = foam ? 0.0 : -origin.y - local.y;
 	VERTEX = vec3(centre.x, origin.y + lift, centre.y) + local;
 	VERTEX.y += dot(local.xz, slope) * 0.8;
 	if (up.y > 0.5) {
@@ -109,6 +113,19 @@ void vertex() {
 }
 
 void fragment() {
+	if (under) {
+		// From below, the sea is a thin skin of tiles you can partly see through, not a stack of blocks.
+		if (below > 0.25) {
+			discard;
+		}
+		vec2 dot4 = mod(floor(FRAGCOORD.xy), 4.0);
+		float screen = fract(dot(dot4, vec2(0.5, 0.25)) + 0.5 * floor(dot4.x * 0.5) * 0.25 + 0.125 * floor(dot4.y * 0.5));
+		if (screen > 0.5) {
+			discard;
+		}
+	} else if (!FRONT_FACING) {
+		discard;
+	}
 	for (int n = 0; n < boat_count; n++) {
 		vec3 p = (boat_inverse[n] * vec4(world, 1.0)).xyz;
 		float z = p.z / hull[n].x;
@@ -127,6 +144,9 @@ void fragment() {
 		}
 	}
 	ALBEDO = tint;
+	if (under) {
+		EMISSION = (tint * 0.8 + 0.12) * skylight;
+	}
 	SPECULAR = 0.3; // or glare on a tipped block passes for foam
 	ROUGHNESS = foam ? 1.0 : mix(0.08, 0.34, smoothstep(0.5, 5.0, breeze));
 }

@@ -12,6 +12,12 @@ const ZENITH := [Color(0.006, 0.010, 0.028), Color(0.06, 0.05, 0.17), Color(0.20
 const AMBIENT := [Color(0.035, 0.045, 0.085), Color(0.12, 0.10, 0.20), Color(0.36, 0.25, 0.32), Color(0.50, 0.38, 0.36), Color(0.56, 0.54, 0.54), Color(0.60, 0.65, 0.70)]
 const SUNLIGHT := [Color.BLACK, Color.BLACK, Color(0.55, 0.12, 0.05), Color(1.0, 0.45, 0.18), Color(1.0, 0.76, 0.50), Color(1.0, 0.96, 0.88)]
 
+const HAZE := 0.0018  # fog density in air
+const MURK := 0.075  # and under water, where you can see some 25 m
+const DEEP := Color(0.10, 0.42, 0.48)  # sea water in full light
+
+static var skylight := Color.WHITE  # ambient light now
+
 var env := Environment.new()
 var dome := ShaderMaterial.new()
 var sun := DirectionalLight3D.new()
@@ -37,9 +43,6 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.fog_enabled = true
-	env.fog_density = 0.0018
-	env.fog_sky_affect = 0.0
-	env.fog_sun_scatter = 0.25
 	var node := WorldEnvironment.new()
 	node.environment = env
 	add_child(node)
@@ -74,5 +77,11 @@ func _process(_delta: float) -> void:
 	dome.set_shader_parameter("sunlight", sun.light_color)
 	dome.set_shader_parameter("to_sun", to_sun)
 	dome.set_shader_parameter("night", smoothstep(-0.02, -0.25, height))
-	env.fog_light_color = horizon
-	env.ambient_light_color = blend(AMBIENT, height)
+	skylight = blend(AMBIENT, height)
+	env.ambient_light_color = skylight
+	var camera := get_viewport().get_camera_3d()
+	var under: bool = camera != null and Sea.covers(camera.global_position)
+	env.fog_density = MURK if under else HAZE
+	env.fog_light_color = DEEP * skylight if under else horizon
+	env.fog_sky_affect = 1.0 if under else 0.0
+	env.fog_sun_scatter = 0.0 if under else 0.25

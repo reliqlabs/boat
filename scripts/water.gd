@@ -74,6 +74,7 @@ func _process(_delta: float) -> void:
 			continue
 		inverses.append(Projection(boat.global_transform.affine_inverse()))
 		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
+	var under: bool = Sea.covers(eye)
 	var finer := Vector4.ZERO
 	for patch in patches:
 		# Snapping to the next patch's blocks makes the edges meet exactly.
@@ -84,6 +85,8 @@ func _process(_delta: float) -> void:
 			node.position.z = at.y
 		for paint: ShaderMaterial in patch.paints:
 			paint.set_shader_parameter("finer", finer)
+			paint.set_shader_parameter("under", under)
+			paint.set_shader_parameter("skylight", DayCycle.skylight)
 			paint.set_shader_parameter("wave_a", a)
 			paint.set_shader_parameter("wave_b", b)
 			paint.set_shader_parameter("wave_scale", Sea.wave_scale())

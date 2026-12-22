@@ -67,6 +67,10 @@ func height(x: float, z: float) -> float:
 	return wave_scale() * shelter(at) * sum
 
 
+func covers(p: Vector3) -> bool:
+	return p.y < height(p.x, p.z)
+
+
 # The island and its dock keep the worst of the waves out.
 func shelter(at: Vector2) -> float:
 	return lerpf(HARBOUR.z, 1.0, smoothstep(HARBOUR.x, HARBOUR.y, at.distance_to(harbour)))

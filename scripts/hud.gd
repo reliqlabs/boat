@@ -119,8 +119,8 @@ func _process(_delta: float) -> void:
 	var eye := p.camera.global_position
 	if p.state == Player.DEAD:
 		tint.color = Color.BLACK
-	elif eye.y < Sea.height(eye.x, eye.z):
-		tint.color = Color(Water.COLOR, 0.85)
+	elif Sea.covers(eye):
+		tint.color = Color(Water.COLOR, 0.2)
 	else:
 		tint.color = Color.TRANSPARENT
 
