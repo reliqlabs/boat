@@ -7,12 +7,16 @@ const WEATHER := 1.5  # how widely the wind varies
 const MAX_WAVES := 2.4
 const HARBOUR := Vector3(40.0, 130.0, 0.3)  # calm within x m of the dock, open sea beyond y m, waves cut to z
 
-var time := 0.0
+var time := 0.0:
+	set(value):
+		time = value
+		_scale = -1.0
+var _scale := -1.0
 var wind_override = null  # Vector3 or null
 var waves_enabled := true
 var harbour := Vector2.INF  # centre of the starting dock, set by World
 var prevailing := 0.0  # rad, direction the air moves toward, in the XZ plane
-var waves := []  # [dir: Vector2, k: float, omega: float, amp: float, phase: float]
+var waves: Array[Array] = []  # [dir: Vector2, k: float, omega: float, amp: float, phase: float]
 
 var n_speed := FastNoiseLite.new()
 var n_dir := FastNoiseLite.new()
@@ -42,6 +46,7 @@ func configure(run_seed: int) -> void:
 		noise.seed = run_seed + i
 		noise.frequency = noises[i][1]
 		noise.fractal_octaves = 2
+	_scale = -1.0
 	waves.clear()
 	for row in WAVE_TABLE:
 		var k: float = TAU / row[1]
@@ -54,7 +59,12 @@ func base_speed() -> float:
 
 
 func wave_scale() -> float:
-	return clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES) if waves_enabled else 0.0
+	if not waves_enabled:
+		return 0.0
+	# Every buoyancy sample sees the same weather until the clock or seed changes.
+	if _scale < 0.0:
+		_scale = clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES)
+	return _scale
 
 
 func height(x: float, z: float) -> float:
@@ -63,8 +73,11 @@ func height(x: float, z: float) -> float:
 	var at := Vector2(x, z)
 	var sum := 0.0
 	for w in waves:
-		sum += w[3] * sin(w[1] * w[0].dot(at) - w[2] * time + w[4])
-	return wave_scale() * shelter(at) * sum
+		var dir: Vector2 = w[0]
+		sum += w[3] * sin(w[1] * dir.dot(at) - w[2] * time + w[4])
+	var world := World.instance
+	var shoal := world.shoaling(at) if world else 1.0
+	return wave_scale() * shelter(at) * shoal * sum
 
 
 func covers(p: Vector3) -> bool:

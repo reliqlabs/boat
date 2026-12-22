@@ -11,6 +11,7 @@ const DEEP := 3.0
 const OVERLAP := 1.08  # block width against spacing, or the sea bed shows through the seams
 
 var patches: Array[Dictionary] = []  # {block, nodes, paints}
+var shore: Dictionary
 
 
 func _ready() -> void:
@@ -56,11 +57,43 @@ func add_layer(patch: Dictionary, level: int, size: Vector3, y: float, copies: i
 	patch.paints.append(paint)
 
 
+func update_shore(eye: Vector2) -> void:
+	if World.instance:
+		for isl: Dictionary in World.instance.islands:
+			if eye.distance_squared_to(isl.pos) < World.SPACING * World.SPACING * 0.25:
+				if not is_same(isl, shore):
+					set_shore(isl)
+				return
+	if not shore.is_empty():
+		set_shore({})
+
+
+func set_shore(isl: Dictionary) -> void:
+	shore = isl
+	var bed: ImageTexture
+	var coast := Vector4.ZERO
+	if not shore.is_empty():
+		# The top rows hold the smooth sea bed. The rest give the actual sand under each tile.
+		var n: int = shore.across
+		var grid := Image.create_from_data(World.GRID, World.GRID, false, Image.FORMAT_RF, shore.grid.to_byte_array())
+		var sand := Image.create_from_data(n, n, false, Image.FORMAT_RF, shore.tops.to_byte_array())
+		var image := Image.create_empty(n, n + World.GRID, false, Image.FORMAT_RF)
+		image.blit_rect(grid, Rect2i(0, 0, World.GRID, World.GRID), Vector2i.ZERO)
+		image.blit_rect(sand, Rect2i(0, 0, n, n), Vector2i(0, World.GRID))
+		bed = ImageTexture.create_from_image(image)
+		coast = Vector4(shore.pos.x, shore.pos.y, shore.cell, World.BLOCK)
+	for patch in patches:
+		for paint: ShaderMaterial in patch.paints:
+			paint.set_shader_parameter("bed", bed)
+			paint.set_shader_parameter("coast", coast)
+
+
 func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if not camera or Sea.waves.is_empty():
 		return
 	var eye := camera.global_position
+	update_shore(Vector2(eye.x, eye.z))
 	var a: Array[Vector4] = []
 	var b: Array[Vector4] = []
 	for w in Sea.waves:

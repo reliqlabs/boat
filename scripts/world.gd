@@ -5,6 +5,7 @@ const EXTENT := 2000.0
 const SPACING := 600.0
 const NO_GROUND := -100.0
 const GRID := 41
+const BIN := 64.0  # Even the two largest sea bed grids cannot share a bin at SPACING.
 const PIER_WIDTH := 3.0
 const PIER_REACH := 16.0  # m beyond the shoreline
 const DOCK_REACH := 35.0  # the starting dock is longer, for the fleet
@@ -26,6 +27,7 @@ static var instance: World
 # first section), standing (1 or 0 per section), cell and grid (the coarse sea bed), across and tops (the
 # land blocks).
 var islands := []
+var sea_beds: Dictionary[Vector2i, Dictionary] = {}
 # Every pier cut into lengths, from the land outwards. Keys: isl (index), centre (on top), planks.
 var sections := []
 
@@ -34,10 +36,17 @@ func _enter_tree() -> void:
 	instance = self
 
 
+func _exit_tree() -> void:
+	if instance == self:
+		instance = null
+		Sea.harbour = Vector2.INF
+
+
 func generate(run_seed: int) -> void:
 	for c in get_children():
 		c.free()
 	islands.clear()
+	sea_beds.clear()
 	sections.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = run_seed
@@ -98,6 +107,11 @@ func build_land(isl: Dictionary) -> void:
 			grid[j * GRID + i] = raw_height(isl, corner.x + i * cell, corner.y + j * cell)
 	isl.cell = cell
 	isl.grid = grid
+	var first := Vector2i((corner / BIN).floor())
+	var last := Vector2i(((isl.pos + Vector2.ONE * 2.0 * isl.r) / BIN).floor())
+	for z in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			sea_beds[Vector2i(x, z)] = isl
 
 	# Hulls ground on this smooth version of the land.
 	var faces := PackedVector3Array()
@@ -232,6 +246,22 @@ func section_at(p: Vector3) -> int:
 		if along >= 0.0 and along <= pier_length(isl) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0 + 0.1:
 			return isl.first + mini(int(along / SECTION), isl.standing.size() - 1)
 	return -1
+
+
+# Match the water shader's linear texture filter, independent of the steps and piers.
+func shoaling(at: Vector2) -> float:
+	var isl: Variant = sea_beds.get(Vector2i((at / BIN).floor()))
+	if not isl:
+		return 1.0
+	var uv: Vector2 = (at - isl.pos) / isl.cell + Vector2.ONE * ((GRID - 1) * 0.5)
+	if uv.x < 0.0 or uv.y < 0.0 or uv.x >= GRID - 1 or uv.y >= GRID - 1:
+		return 1.0
+	var i := int(uv.y) * GRID + int(uv.x)
+	var grid: PackedFloat32Array = isl.grid
+	uv -= uv.floor()
+	var a := lerpf(grid[i], grid[i + 1], uv.x)
+	var b := lerpf(grid[i + GRID], grid[i + GRID + 1], uv.x)
+	return lerpf(0.3, 1.0, smoothstep(0.0, 4.0, -lerpf(a, b, uv.y)))
 
 
 # The top of the land block, plank or sea bed at a point.

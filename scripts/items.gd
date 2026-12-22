@@ -71,7 +71,8 @@ func put(id: int, kind: int, kg: float, holder: int, boat: int, pos: Vector3, ve
 @rpc("authority", "call_local", "reliable")
 func remove(id: int) -> void:
 	var it: Dictionary = all.get(id, {})
-	if it and it.holder == 0 and it.boat == -1 and it.pos.y < Sea.height(it.pos.x, it.pos.z) + 0.4:
+	# Into the sea, not smashed on a deck that lies below it.
+	if it and it.holder == 0 and it.boat == -1 and over(it.pos) in [AIR, SEA] and it.pos.y < Sea.height(it.pos.x, it.pos.z) + 0.4:
 		Wash.splash(it.pos, 0.3 + it.kg * 0.02)
 	all.erase(id)
 	if nodes.has(id):
