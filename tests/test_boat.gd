@@ -86,7 +86,7 @@ func reaches_under_sail() -> void:
 	boat.jib_trim = deg_to_rad(40)
 	boat.stations["tiller"] = 1
 	for z in [0.3, 0.9]:
-		boat.extra_loads.append([Vector3(-0.45, 0.3, z), CREW])
+		boat.extra_loads.append([Vector3(-0.6, 0.3, z), CREW])
 	var top := [-INF]
 	await run(25.0, func() -> bool:
 		top[0] = maxf(top[0], forward_speed())
