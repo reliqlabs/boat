@@ -11,6 +11,10 @@ const CLIMB_FEET := -0.6  # boat-local y while hanging on the gunwale
 const DROWN_TIME := 45.0
 const RESPAWN_TIME := 15.0
 const LOOK_SPEED := 0.0022
+const AIM_RANGE := 2.2
+const AIM_CONE := deg_to_rad(30.0)
+const BUCKET := 2
+const BAIL_COOLDOWN := 0.8
 
 static var mine: Player
 
@@ -34,6 +38,8 @@ var swimming := false
 var swim_t := 0.0
 var dead_t := 0.0
 var climb_t := 0.0
+var bail_t := 0.0
+var aim := ""  # station name E would use
 
 var body: MeshInstance3D
 var capsule := CapsuleMesh.new()
@@ -142,10 +148,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		pitch = clampf(pitch - event.screen_relative.y * LOOK_SPEED, -deg_to_rad(85), deg_to_rad(85))
 
 
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_E:
+				interact()
+			KEY_1, KEY_2, KEY_3:
+				tool = event.physical_keycode - KEY_1
+
+
 func _physics_process(dt: float) -> void:
 	if not is_multiplayer_authority():
 		return
 	prompt = ""
+	aim = ""
+	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not swimming
 	stun = maxf(0.0, stun - dt)
 	match state:
@@ -161,7 +177,93 @@ func _physics_process(dt: float) -> void:
 				respawn_aboard()
 
 
+func interact() -> void:
+	if state != ABOARD:
+		return
+	var held := Boat.instance.station_of(name.to_int())
+	var station := held if held != "" else aim
+	if station != "":
+		Boat.instance.req_station.rpc_id(1, station)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func knock(v: Vector2) -> void:
+	if multiplayer.get_remote_sender_id() > 1 or state != ABOARD:
+		return
+	slide_vel = v
+	stun = 1.0
+
+
+# Smallest angle from the view direction wins. INF if out of range or out of view.
+func aim_angle(local_target: Vector3) -> float:
+	var to := Boat.instance.to_global(local_target) - camera.global_position
+	var angle := to.angle_to(-camera.global_basis.z)
+	return angle if to.length() <= AIM_RANGE and angle <= AIM_CONE else INF
+
+
+func pick_target() -> void:
+	var boat := Boat.instance
+	var nearest := INF
+	for station: String in Boat.STATIONS:
+		var at: Vector2 = Boat.STATIONS[station]
+		if boat.stations.has(station) or at.distance_to(Vector2(pos.x, pos.z)) > Boat.REACH:
+			continue
+		if station == "moor" and not boat.moored and not boat.bollard_in_reach().is_finite():
+			continue
+		var angle := aim_angle(Vector3(at.x, 0.3, at.y))
+		if angle < nearest:
+			nearest = angle
+			aim = station
+			prompt = station_prompt(station)
+
+
+func station_prompt(station: String) -> String:
+	match station:
+		"tiller":
+			return "E: take the tiller"
+		"main":
+			return "E: take the mainsheet"
+		"jib_p":
+			return "E: take the port jib sheet"
+		"jib_s":
+			return "E: take the starboard jib sheet"
+		"board":
+			return "E: raise centerboard" if Boat.instance.board > 0.5 else "E: lower centerboard"
+		_:
+			return "E: cast off" if Boat.instance.moored else "E: moor"
+
+
+func work_station(station: String) -> void:
+	var at: Vector2 = Boat.STATIONS[station]
+	pos = Vector3(at.x, Deck.FLOOR_Y, at.y)
+	slide_vel = Vector2.ZERO
+	var v := float(key(KEY_W)) - float(key(KEY_S))
+	prompt = "W: sheet in  S: ease  E: let go"
+	if station == "tiller":
+		v = float(key(KEY_D)) - float(key(KEY_A))
+		prompt = "A/D: tiller  E: let go"
+	elif v > 0.0 and Boat.instance.jib_side == {"jib_p": 1, "jib_s": -1}.get(station, 2):
+		prompt = "The other jib sheet is still cleated"
+	Boat.instance.station_axis_in.rpc_id(1, station, v)
+
+
+func use_tool() -> void:
+	if tool == BUCKET and bail_t == 0.0 and clicking():
+		bail_t = BAIL_COOLDOWN
+		Boat.instance.bail.rpc_id(1)
+
+
+func clicking() -> bool:
+	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+
+
 func tick_aboard(dt: float) -> void:
+	var station := Boat.instance.station_of(name.to_int())
+	if station != "" and not Boat.instance.sunk:
+		work_station(station)
+		return
+	pick_target()
+	use_tool()
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
 	var speed := CREEP if crouch else WALK
 	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Boat.instance.global_basis, dt)

@@ -51,6 +51,11 @@ func _process(delta: float) -> void:
 		get_tree().quit(1)
 
 
+func _physics_process(_dt: float) -> void:
+	if multiplayer.is_server():
+		boat.drop_absent_crew()
+
+
 func _spawn_player(id: int) -> Node:
 	var p := Player.new()
 	p.name = str(id)

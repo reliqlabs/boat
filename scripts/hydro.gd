@@ -3,7 +3,7 @@ class_name Hydro
 const STATIONS := 9
 const STRIPS := [-5.0 / 6.0, -0.5, -1.0 / 6.0, 1.0 / 6.0, 0.5, 5.0 / 6.0]
 const MAX_INFLOW := 150.0  # kg/s
-const MAX_BILGE := 1400.0  # kg
+const MAX_BILGE := 1650.0  # kg; an empty swamped hull still floats, one person more sinks it
 
 static var _dz := 2.0 * Deck.HALF_LENGTH / STATIONS
 static var _columns := _build_columns()  # [bottom: Vector3, height, area]
@@ -20,7 +20,7 @@ static func _build_columns() -> Array:
 		var z := _station_z(j)
 		var beam := Deck.half_beam(z)
 		for f: float in STRIPS:
-			var bottom := Deck.KEEL_Y + 0.2 * absf(f)
+			var bottom := Deck.KEEL_Y + 0.1 * absf(f)
 			out.append([Vector3(f * beam, bottom, z), Deck.GUNWALE_Y - bottom, beam / 3.0 * _dz])
 	return out
 
@@ -45,7 +45,7 @@ static func step(boat: Boat, dt: float) -> void:
 			continue
 		var area: float = c[2]
 		var v := inv * boat.point_velocity(p)
-		var drag := Vector3(-600.0 * area * d * absf(v.x) * v.x, -950.0 * area * v.y, -110.0 * area * d * absf(v.z) * v.z)
+		var drag := Vector3(-600.0 * area * d * absf(v.x) * v.x, -1200.0 * area * v.y, -110.0 * area * d * absf(v.z) * v.z)
 		boat.apply_force(Vector3.UP * (1000.0 * 9.8 * area * d), p + xf.basis.y * (d * 0.5) - xf.origin)
 		boat.apply_force(xf.basis * drag, p - xf.origin)
 	var inflow := 0.0

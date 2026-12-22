@@ -2,12 +2,27 @@ class_name Boat extends RigidBody3D
 
 const HULL_MASS := 110.0
 const MAX_RUDDER := deg_to_rad(35.0)
-const SWING := deg_to_rad(240.0)  # rad/s, how fast the boom and jib cross the boat
+const SWING := deg_to_rad(240.0)  # rad/s, how fast the boom and jib cross the boat in a full breeze
+const SWING_WIND := 5.0  # m/s of apparent wind for full swing speed; light air must not flog the boom
 const JIB_MIN := deg_to_rad(10.0)
 const JIB_MAX := deg_to_rad(80.0)
 const RUDDER_AT := Vector3(0, -0.5, 1.95)
 const BOW_CLEAT := Vector3(0, 0.2, -1.8)
 const MOORING_SCOPE := 3.0
+const MOORING_REACH := 6.0
+const STATIONS := {  # boat-local (x, z)
+	"tiller": Vector2(0, 1.45),
+	"main": Vector2(0, 0.7),
+	"jib_p": Vector2(-0.5, -0.4),
+	"jib_s": Vector2(0.5, -0.4),
+	"board": Vector2(0, -0.2),
+	"moor": Vector2(0, -1.5),
+}
+const HELD := ["tiller", "main", "jib_p", "jib_s"]
+const REACH := 1.5
+const SCOOP := 4.0  # kg
+const KNOCK_SPEED := 6.0
+const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind is past this on the other
 
 static var instance: Boat
 
@@ -39,6 +54,8 @@ var axis := {}  # station name -> input in [-1, 1]
 var board_target := 1.0
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
+var knocked_at := {}  # peer id -> Sea.time
+var bailed_at := {}  # peer id -> Sea.time
 
 
 func _init() -> void:
@@ -51,7 +68,7 @@ func _init() -> void:
 	add_child(hull)
 	mass = HULL_MASS
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0, 0.1, 0)
+	center_of_mass = Vector3(0, -0.2, 0)
 	inertia = Vector3(210, 160, 100)
 	can_sleep = false
 	linear_damp_mode = DAMP_MODE_REPLACE
@@ -91,7 +108,8 @@ func reset(at: Transform3D, tie_to: Vector3) -> void:
 	angular_velocity = Vector3.ZERO
 	rudder = 0.0
 	main_trim = deg_to_rad(40.0)
-	boom = 0.0
+	# Start where the wind holds it, so it does not sweep the crew overboard on the first tick.
+	boom = clampf(Rig.flag_angle(at.basis.inverse() * Sea.wind(at.origin)), -main_trim, main_trim)
 	jib_side = 0
 	jib_trim = JIB_MAX
 	jib_angle = 0.0
@@ -102,6 +120,8 @@ func reset(at: Transform3D, tie_to: Vector3) -> void:
 	fish = []
 	best = []
 	axis = {}
+	knocked_at = {}
+	bailed_at = {}
 	sunk = false
 	sink_t = 0.0
 	bollard = tie_to
@@ -117,8 +137,79 @@ func crew_point(local_pos: Vector3, h: float) -> Vector3:
 	return to_global(local_pos + Vector3.UP * h)
 
 
-func holds_station(id: int) -> bool:
-	return stations.values().has(id)
+# The station a peer holds, or "".
+func station_of(id: int) -> String:
+	var held = stations.find_key(id)
+	return held if held else ""
+
+
+# The peer's player if it is standing on the boat, else null.
+func crew(id: int) -> Player:
+	for p: Player in get_tree().get_nodes_in_group("players"):
+		if p.name.to_int() == id and p.state == Player.ABOARD:
+			return p
+	return null
+
+
+# The crew member behind the current RPC. Null off the host, so no peer can drive another's copy.
+func caller() -> Player:
+	if not multiplayer.is_server():
+		return null
+	var id := multiplayer.get_remote_sender_id()
+	return crew(id if id != 0 else multiplayer.get_unique_id())
+
+
+func bollard_in_reach() -> Vector3:
+	return World.instance.nearest_bollard(to_global(BOW_CLEAT), MOORING_REACH)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func req_station(station: String) -> void:
+	var p := caller()
+	if not p or not STATIONS.has(station) or STATIONS[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
+		return
+	var id := p.name.to_int()
+	if station == "board":
+		board_target = 1.0 - board_target
+	elif station == "moor":
+		var tie := bollard_in_reach()
+		if moored:
+			moored = false
+		elif tie.is_finite():
+			bollard = tie
+			moored = true
+	elif stations.get(station) == id:
+		release_station(station)
+	elif not stations.has(station) and station_of(id) == "":
+		stations[station] = id
+
+
+@rpc("any_peer", "call_local", "unreliable_ordered")
+func station_axis_in(station: String, v: float) -> void:
+	var p := caller()
+	if p and stations.get(station) == p.name.to_int():
+		axis[station] = clampf(v, -1.0, 1.0)
+
+
+func release_station(station: String) -> void:
+	stations.erase(station)
+	axis.erase(station)
+
+
+# Host only: frees stations whose holder left or went overboard.
+func drop_absent_crew() -> void:
+	for station: String in stations.keys():
+		if not crew(stations[station]):
+			release_station(station)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func bail() -> void:
+	var p := caller()
+	if not p or Sea.time - bailed_at.get(p.name, -INF) < 0.7:
+		return
+	bailed_at[p.name] = Sea.time
+	bilge = maxf(0.0, bilge - SCOOP)
 
 
 func _physics_process(dt: float) -> void:
@@ -175,7 +266,7 @@ func gather_loads() -> Array:
 		if p.state != Player.ABOARD and p.state != Player.CLIMB:
 			continue
 		var id := p.name.to_int()
-		var low := p.crouch or p.state == Player.CLIMB or holds_station(id)
+		var low := p.crouch or p.state == Player.CLIMB or station_of(id) != ""
 		crew_points[id] = crew_point(p.pos, 0.45 if low else 0.9)
 		loads.append([crew_points[id], Player.MASS])
 	for f in fish:
@@ -217,24 +308,45 @@ func foil(local_pt: Vector3, chord: float, area: float) -> void:
 	apply_force(global_basis * Rig.plate_force(water_flow(p), chord, area * wet, 1000.0, Rig.FOIL), p - global_position)
 
 
-# Applies the sail's force at its centre of effort and returns the angle it would luff at.
-func sail(pivot: Vector3, ce_height: float, ce_dist: float, angle: float, area: float) -> float:
+# Applies the sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
+func sail(pivot: Vector3, ce_height: float, ce_dist: float, angle: float, area: float) -> Vector3:
 	var p := to_global(pivot + Vector3(sin(angle) * ce_dist, ce_height, cos(angle) * ce_dist))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
 	apply_force(global_basis * Rig.plate_force(flow, angle, area, 1.225, Rig.SAIL), p - global_position)
-	return Rig.flag_angle(flow)
+	return flow
 
 
 func step_sails(dt: float) -> void:
-	aw_angle = sail(Vector3(0, 0, -0.7), 2.3, 0.85, boom, 6.0)
-	boom = move_toward(boom, clampf(aw_angle, -main_trim, main_trim), SWING * dt)
+	var flow := sail(Vector3(0, 0, -0.7), 2.3, 0.85, boom, 6.0)
+	aw_angle = Rig.flag_angle(flow)
+	var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
+	var prev_boom := boom
+	var push := absf(aw_angle) * signf(boom) if absf(aw_angle) > BY_THE_LEE and boom != 0.0 else aw_angle
+	boom = move_toward(boom, clampf(push, -main_trim, main_trim), swing)
+	if absf(boom - prev_boom) / dt > deg_to_rad(120):
+		knock_crew(prev_boom)
 
-	var target := sail(Vector3(0, 0, -1.85), 1.7, 0.6, jib_angle, 2.0)
+	flow = sail(Vector3(0, 0, -1.85), 1.7, 0.6, jib_angle, 2.0)
+	swing = SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
+	var target := Rig.flag_angle(flow)
 	if jib_side > 0:
 		target = clampf(target, JIB_MIN, jib_trim)
 	elif jib_side < 0:
 		target = clampf(target, -jib_trim, -JIB_MIN)
-	jib_angle = wrapf(jib_angle + clampf(wrapf(target - jib_angle, -PI, PI), -SWING * dt, SWING * dt), -PI, PI)
+	jib_angle = wrapf(jib_angle + clampf(wrapf(target - jib_angle, -PI, PI), -swing, swing), -PI, PI)
+
+
+# Throws standing crew caught by the boom as it swept from one angle to the current one.
+func knock_crew(from: float) -> void:
+	for p: Player in get_tree().get_nodes_in_group("players"):
+		var id := p.name.to_int()
+		if p.state != Player.ABOARD or p.crouch or station_of(id) != "" or Sea.time - knocked_at.get(p.name, -INF) < 1.5:
+			continue
+		var rel := Vector2(p.pos.x, p.pos.z + 0.7)
+		var ang := atan2(rel.x, rel.y)
+		if rel.length() > 0.3 and rel.length() < 2.2 and ang >= minf(from, boom) and ang <= maxf(from, boom):
+			knocked_at[p.name] = Sea.time
+			p.knock.rpc_id(id, Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
 
 
 func step_mooring() -> void:
