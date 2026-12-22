@@ -64,7 +64,7 @@ func toss(at: Vector3, speed: Vector3, size: float) -> void:
 
 
 func foam(at: Vector3, speed: Vector3, size: float) -> void:
-	put(at, speed, size, rng.randf_range(1.0, 3.0), 1)
+	put(at, speed, size, rng.randf_range(0.8, 2.4), 1)
 
 
 func put(at: Vector3, speed: Vector3, size: float, life: float, floats: int) -> void:
@@ -79,7 +79,7 @@ func put(at: Vector3, speed: Vector3, size: float, life: float, floats: int) -> 
 # How many of something that happens this often fall in this frame.
 func count(per_second: float, dt: float) -> int:
 	var n := per_second * dt
-	return mini(int(n) + int(rng.randf() < n - int(n)), 4)
+	return mini(int(n) + int(rng.randf() < n - int(n)), 2)
 
 
 func _process(dt: float) -> void:
@@ -94,7 +94,7 @@ func _process(dt: float) -> void:
 		var before := step_from(p)
 		if p.global_position.distance_to(camera.global_position) < SEEN:
 			paddle(p, (p.global_position - before.origin) / dt, dt)
-	settle(dt)
+	settle(camera.global_position, dt)
 
 
 func step_from(node: Node3D) -> Transform3D:
@@ -126,25 +126,25 @@ func churn(b: Boat, before: Transform3D, dt: float) -> void:
 			var over := level - top.y
 			if over > 0.0 and now.basis.y.y > 0.0:
 				# The sea comes in over the side.
-				for n in count(50.0 * minf(over * 5.0, 1.0) * run.length(), dt):
+				for n in count(35.0 * minf(over * 5.0, 1.0) * run.length(), dt):
 					toss(at, out * rng.randf_range(-2.4, -0.4) + Vector3.UP * rng.randf_range(0.4, 1.8) + speed * 0.5, rng.randf_range(0.08, 0.22) * big)
 			# How hard the hull shoves the water aside, or slaps down on it.
 			var push := maxf(speed.dot(out), 0.0) + maxf(-speed.y - 0.7, 0.0) * 0.8
 			if push > 0.45:
-				for n in count(11.0 * push * push * run.length() / b.size, dt):
-					toss(at + out * 0.05, out * push * rng.randf_range(0.2, 0.9) + Vector3.UP * (0.5 + push * rng.randf_range(0.3, 1.2)) + speed * 0.3, rng.randf_range(0.07, 0.2) * big)
+				for n in count(8.0 * push * push * run.length() / b.size, dt):
+					toss(at + out * 0.05, out * push * rng.randf_range(0.2, 0.9) + Vector3.UP * (0.5 + push * rng.randf_range(0.3, 1.2)) + speed * 0.3, rng.randf_range(0.06, 0.17) * big)
 			var way := Vector2(speed.x, speed.z).length()
 			if way > 0.7:
-				for n in count(5.0 * way * run.length() / b.size, dt):
-					foam(at + out * 0.08, out * rng.randf_range(0.15, 0.6), rng.randf_range(0.10, 0.28) * big)
+				for n in count(1.6 * way * run.length() / b.size, dt):
+					foam(at + out * 0.08, out * rng.randf_range(0.15, 0.6), rng.randf_range(0.08, 0.2) * big)
 	# The wake left behind the transom.
 	var wide := deck.half[-1].y
 	var stern := now * Vector3(rng.randf_range(-wide, wide), 0.0, deck.half_length)
 	var way := (now.origin - before.origin).length() / dt
 	if way > 0.7 and absf(Sea.height(stern.x, stern.z) - stern.y) < 0.8 * b.spec.depth:
-		for n in count(13.0 * way / big, dt):
+		for n in count(5.0 * way / big, dt):
 			var across := now.basis.x * rng.randf_range(-wide, wide)
-			foam(now * Vector3(0.0, 0.0, deck.half_length + 0.1) + across, across * 0.35, rng.randf_range(0.14, 0.38) * big)
+			foam(now * Vector3(0.0, 0.0, deck.half_length + 0.1) + across, across * 0.35, rng.randf_range(0.10, 0.28) * big)
 
 
 func paddle(p: Player, speed: Vector3, dt: float) -> void:
@@ -179,7 +179,7 @@ func inside_hull(at: Vector3) -> bool:
 	return false
 
 
-func settle(dt: float) -> void:
+func settle(eye: Vector3, dt: float) -> void:
 	turn = (turn + 1) % 4
 	for i in MOST:
 		if left[i] <= 0.0:
@@ -199,5 +199,6 @@ func settle(dt: float) -> void:
 				left[i] = rng.randf_range(0.4, 1.3)
 				speeds[i] = Vector3(speeds[i].x, 0.0, speeds[i].z) * 0.25
 		spots[i] = at
-		var size := sizes[i] * clampf(left[i] / 0.7, 0.0, 1.0)
+		# Nothing right in front of the eyes, where a block would fill the view.
+		var size := sizes[i] * clampf(left[i] / 0.7, 0.0, 1.0) * smoothstep(0.8, 2.0, at.distance_to(eye))
 		multi.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(size, size * (0.45 if afloat[i] else 1.0), size)), at))
