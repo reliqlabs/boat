@@ -2,7 +2,9 @@ class_name Greybox
 
 static func material(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	# Per pixel, or a lantern would not light the middle of a large box.
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	m.metallic_specular = 0.0
 	m.albedo_color = color
 	return m
 

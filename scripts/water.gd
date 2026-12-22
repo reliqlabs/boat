@@ -10,8 +10,7 @@ var shader := ShaderMaterial.new()
 func _ready() -> void:
 	shader.shader = preload("res://shaders/water.gdshader")
 	shader.set_shader_parameter("albedo", COLOR)
-	shader.set_shader_parameter("half_beams", PackedVector2Array(Deck.HALF))
-	shader.set_shader_parameter("gunwale", Deck.GUNWALE_Y)
+	shader.set_shader_parameter("profile", PackedVector2Array(Deck.PROFILE))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2.ONE * NEAR
 	plane.subdivide_width = 256
@@ -44,4 +43,11 @@ func _process(_delta: float) -> void:
 	shader.set_shader_parameter("wave_b", b)
 	shader.set_shader_parameter("sea_time", Sea.time)
 	shader.set_shader_parameter("wave_scale", Sea.wave_scale())
-	shader.set_shader_parameter("boat_inverse", Projection(Boat.instance.global_transform.affine_inverse()))
+	var inverses := []
+	var hulls: Array[Vector4] = []
+	for boat in Boat.fleet:
+		inverses.append(Projection(boat.global_transform.affine_inverse()))
+		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, 0.0))
+	shader.set_shader_parameter("boat_count", hulls.size())
+	shader.set_shader_parameter("boat_inverse", inverses)
+	shader.set_shader_parameter("hull", hulls)

@@ -144,7 +144,7 @@ func fight(dt: float, reeling: bool) -> void:
 	elif dist > SPOOL:
 		stop("Spooled")
 	elif dist <= LAND_AT:
-		Boat.instance.land_fish.rpc_id(1, species, mass)
+		Items.instance.land_fish.rpc_id(1, species, mass)
 		stop()
 
 
@@ -153,5 +153,5 @@ func drag() -> Vector2:
 	if state != FIGHT:
 		return Vector2.ZERO
 	var spare := angler.tension - (HOLD_CROUCHED if angler.crouch else HOLD_STANDING)
-	var toward := Boat.instance.to_local(angler.bobber) - angler.pos
+	var toward := angler.boat.to_local(angler.bobber) - angler.pos
 	return Vector2(toward.x, toward.z).normalized() * maxf(0.0, spare) / Player.MASS

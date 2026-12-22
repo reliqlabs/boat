@@ -20,15 +20,19 @@ func _ready() -> void:
 	await reaches_under_sail()
 	await stalls_head_to_wind()
 	crouching_lowers_weight()
+	await four_always_capsize_the_pram()
+	await crowd_at_the_rail_only_heels_the_cutter()
+	await sails_raised_at_the_mooring_capsize()
+	await fire_sinks_the_boat()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
 
-func launch(wind: Vector3) -> void:
+func launch(wind: Vector3, kind := Fleet.DINGHY) -> void:
 	if boat:
 		boat.free()
 	Sea.wind_override = wind
-	boat = Boat.new()
+	boat = Boat.new(kind)
 	boat.position.y = 0.3
 	add_child(boat)
 
@@ -85,6 +89,8 @@ func reaches_under_sail() -> void:
 	boat.jib_side = 1
 	boat.jib_trim = deg_to_rad(40)
 	boat.stations["tiller"] = 1
+	boat.hoist = 1.0
+	boat.hoist_target = 1.0
 	for z in [0.3, 0.9]:
 		boat.extra_loads.append([Vector3(-0.6, 0.3, z), CREW])
 	var top := [-INF]
@@ -101,6 +107,8 @@ func stalls_head_to_wind() -> void:
 	boat.jib_side = 1
 	boat.jib_trim = deg_to_rad(10)
 	boat.stations["tiller"] = 1
+	boat.hoist = 1.0
+	boat.hoist_target = 1.0
 	var top := [-INF]
 	await run(8.0, func() -> bool:
 		top[0] = maxf(top[0], forward_speed())
@@ -114,3 +122,59 @@ func crouching_lowers_weight() -> void:
 	boat.global_basis = Basis(Vector3.BACK, deg_to_rad(20))
 	var shift := boat.crew_point(Vector3.ZERO, 0.9) - boat.crew_point(Vector3.ZERO, 0.45)
 	check(Vector2(shift.x, shift.z).length() > 0.1, "standing moves weight outboard, got %s" % shift)
+
+
+# People in two balanced rows, h metres of weight above the deck.
+func seat(n: int, h: float, x: float) -> void:
+	for i in n:
+		boat.extra_loads.append([Vector3(-x if i % 2 else x, boat.deck.floor_y + h, 0.4 * (floori(i / 2.0) - 0.5)), CREW])
+
+
+func capsized() -> bool:
+	return boat.global_basis.y.y < 0.0
+
+
+func four_always_capsize_the_pram() -> void:
+	for h in [0.9, 0.45]:
+		launch(Vector3.ZERO, Fleet.PRAM)
+		seat(4, h, 0.15)
+		# Perfectly still water would let perfect balance stand; any ripple is enough.
+		boat.angular_velocity.z = 0.05
+		await run(20.0, capsized)
+		check(capsized() or boat.sunk, "four balanced people, weight at %.2f m, capsize the pram" % h)
+	launch(Vector3.ZERO, Fleet.PRAM)
+	seat(2, 0.45, 0.15)
+	boat.angular_velocity.z = 0.05
+	await run(20.0)
+	check(roll_deg() < 5.0 and boat.bilge < 20.0, "two crouching people are fine in the pram, roll %.1f bilge %.1f" % [roll_deg(), boat.bilge])
+
+
+func crowd_at_the_rail_only_heels_the_cutter() -> void:
+	launch(Vector3.ZERO, Fleet.CUTTER)
+	for i in 12:
+		boat.extra_loads.append([Vector3(1.4, boat.deck.floor_y + 0.9, -2.0 + 0.4 * i), CREW])
+	await run(20.0)
+	check(roll_deg() > 2.0 and roll_deg() < 15.0 and boat.bilge == 0.0, "twelve at the rail heel the cutter %.1f deg" % roll_deg())
+
+
+func sails_raised_at_the_mooring_capsize() -> void:
+	for hoist in [0.0, 1.0]:
+		launch(Vector3(9, 0, 0), Fleet.PRAM)
+		boat.moored = true
+		for z in [-1.1, 1.1]:
+			boat.lines.append([Vector3(0, boat.deck.gunwale_y, z), Vector3(-1.2, 1.0, z), 1.7])
+		boat.hoist_target = hoist
+		await run(20.0, capsized)
+		if hoist == 0.0:
+			check(roll_deg() < 5.0 and boat.bilge == 0.0, "sails down, the moored boat lies quiet, roll %.1f" % roll_deg())
+		else:
+			check(capsized() or boat.sunk, "sails up in a blow, the moored boat goes over, roll %.1f bilge %.0f" % [roll_deg(), boat.bilge])
+
+
+func fire_sinks_the_boat() -> void:
+	launch(Vector3.ZERO)
+	boat.ignite(Vector3(0, boat.deck.floor_y, 0))
+	await run(20.0)
+	check(boat.fire > 0.5 and not boat.sunk, "the fire grows, %.2f" % boat.fire)
+	await run(120.0, func() -> bool: return boat.sunk)
+	check(boat.sunk, "the burnt boat sinks, burnt %.2f bilge %.0f" % [boat.burnt, boat.bilge])

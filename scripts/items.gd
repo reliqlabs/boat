@@ -1,0 +1,282 @@
+class_name Items extends Node3D
+
+# Everything that can be carried: fish (kinds 0 to 4, see Fish.KINDS) and gear.
+# The host decides every pick up, throw and landing; each peer moves loose items itself in between.
+
+enum { ROD = 5, BUCKET, LANTERN }
+const GEAR := {ROD: ["rod", 1.0], BUCKET: ["bucket", 1.5], LANTERN: ["lantern", 2.0]}  # name, kg
+const REACH := 2.0
+const SMASH_SPEED := 3.0  # m/s, a lantern landing harder than this breaks
+const FISH_COLORS := [Color(0.65, 0.70, 0.75), Color(0.25, 0.45, 0.50), Color(0.50, 0.45, 0.30), Color(0.15, 0.20, 0.40), Color(0.75, 0.75, 0.80)]
+
+static var instance: Items
+
+# id -> {kind, kg, holder, boat, pos, vel}. holder is a peer id or 0. boat is a fleet index, or -1 for
+# the world. pos and vel are boat-local on a boat, world otherwise.
+var all := {}
+var best := []  # [kind, kg] of the heaviest fish landed this run
+var next_id := 1
+var nodes := {}  # id -> Node3D
+
+
+func _enter_tree() -> void:
+	instance = self
+
+
+static func title(it: Dictionary) -> String:
+	if it.kind >= ROD:
+		return GEAR[it.kind][0]
+	return "%s (%.1f kg)" % [Fish.KINDS[it.kind].name, it.kg]
+
+
+func held_by(peer: int) -> Dictionary:
+	for it: Dictionary in all.values():
+		if it.holder == peer:
+			return it
+	return {}
+
+
+# -1 with empty hands.
+func held_kind(peer: int) -> int:
+	return held_by(peer).get("kind", -1)
+
+
+func world_pos(it: Dictionary) -> Vector3:
+	return Boat.fleet[it.boat].to_global(it.pos) if it.boat >= 0 else it.pos
+
+
+# --- Replication, host to everyone ---
+
+@rpc("authority", "call_local", "reliable")
+func put(id: int, kind: int, kg: float, holder: int, boat: int, pos: Vector3, vel: Vector3) -> void:
+	if kind < ROD and not all.has(id) and (best.is_empty() or kg > best[1]):
+		best = [kind, kg]
+	all[id] = {kind = kind, kg = kg, holder = holder, boat = boat, pos = pos, vel = vel}
+	if not nodes.has(id):
+		nodes[id] = build(kind, kg)
+
+
+@rpc("authority", "call_local", "reliable")
+func remove(id: int) -> void:
+	all.erase(id)
+	if nodes.has(id):
+		nodes[id].queue_free()
+		nodes.erase(id)
+
+
+@rpc("authority", "call_local", "reliable")
+func clear() -> void:
+	for id: int in all.keys():
+		remove(id)
+	best = []
+
+
+func move(id: int, holder: int, boat: int, pos: Vector3, vel := Vector3.ZERO) -> void:
+	var it: Dictionary = all[id]
+	put.rpc(id, it.kind, it.kg, holder, boat, pos, vel)
+
+
+func send_all(peer: int) -> void:
+	for id: int in all:
+		var it: Dictionary = all[id]
+		put.rpc_id(peer, id, it.kind, it.kg, it.holder, it.boat, it.pos, it.vel)
+
+
+func spawn(kind: int, kg: float, boat: int, pos: Vector3) -> void:
+	put.rpc(next_id, kind, kg, 0, boat, pos, Vector3.ZERO)
+	next_id += 1
+
+
+# Host only: lays out the gear at the start of a run. Nothing replaces what is lost.
+func stock() -> void:
+	clear.rpc()
+	for b in Boat.fleet:
+		var gear: Array = b.spec.gear
+		for i in gear.size():
+			var z := lerpf(0.75, -0.25, (i + 0.5) / gear.size()) * b.deck.half_length
+			var x := b.deck.half_beam(z) * (0.6 if i % 2 else -0.6)
+			spawn(gear[i], GEAR[gear[i]][1], b.id, Vector3(x, b.deck.floor_y, z))
+	for i in Fleet.DOCK_GEAR.size():
+		var kind: int = Fleet.DOCK_GEAR[i]
+		spawn(kind, GEAR[kind][1], -1, World.instance.dock_point(6.0 + 4.0 * i, 0.9 if i % 2 else -0.9))
+
+
+# --- Requests, anyone to the host ---
+
+@rpc("any_peer", "call_local", "reliable")
+func take(id: int) -> void:
+	var p := Player.caller(self)
+	if not p or p.state > Player.ABOARD or held_by(p.peer) or not all.has(id):
+		return
+	if all[id].holder == 0 and world_pos(all[id]).distance_to(p.feet()) <= REACH:
+		move(id, p.peer, -1, p.feet())
+
+
+@rpc("any_peer", "call_local", "reliable")
+func throw_held(dir: Vector3) -> void:
+	var p := Player.caller(self)
+	var id := held_id(p)
+	if id == 0 or not dir.is_finite() or dir.is_zero_approx():
+		return
+	dir = dir.normalized()
+	var vel: Vector3 = dir * 9.0 / (1.0 + all[id].kg / 8.0)
+	if p.is_on_boat():
+		vel += p.boat.linear_velocity
+	move(id, 0, -1, p.feet() + Vector3.UP * p.eye_height() * 0.85 + dir * 0.3, vel)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func put_down() -> void:
+	var p := Player.caller(self)
+	var id := held_id(p)
+	if id == 0:
+		return
+	var ahead := Vector3.FORWARD.rotated(Vector3.UP, p.yaw) * 0.6
+	var at := p.pos + ahead
+	if p.is_on_boat() and p.boat.deck.contains(at.x, at.z):
+		move(id, 0, p.boat_id, at)
+		return
+	if p.is_on_boat():
+		at = p.boat.to_global(at)
+	var ground := World.instance.ground_height(at.x, at.z)
+	if absf(ground - at.y) < 0.5:
+		move(id, 0, -1, Vector3(at.x, ground, at.z))
+	else:
+		move(id, 0, -1, at + Vector3.UP * 0.5, Vector3.DOWN * 0.1)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func land_fish(species: int, kg: float) -> void:
+	var p := Player.caller(self)
+	if not p or p.state != Player.ABOARD or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
+		return
+	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
+	spawn(species, kg, p.boat_id, Vector3(p.pos.x * 0.6, p.boat.deck.floor_y, p.pos.z))
+
+
+func held_id(p: Player) -> int:
+	if p:
+		for id: int in all:
+			if all[id].holder == p.peer:
+				return id
+	return 0
+
+
+# --- Motion ---
+
+func _physics_process(dt: float) -> void:
+	for id: int in all.keys():
+		var it: Dictionary = all[id]
+		if it.holder != 0:
+			if multiplayer.is_server():
+				follow_holder(id, it)
+		elif it.boat >= 0:
+			slide(id, it, dt)
+		elif it.vel != Vector3.ZERO:
+			fly(id, it, dt)
+
+
+# What a player holds goes down with them. If they disconnect, it drops where they stood.
+func follow_holder(id: int, it: Dictionary) -> void:
+	var p: Player = Player.all.get(it.holder)
+	if not p:
+		move(id, 0, -1, it.pos + Vector3.UP * 0.5, Vector3.DOWN * 0.1)
+	elif p.state == Player.DEAD:
+		remove.rpc(id)
+	else:
+		it.pos = p.feet()
+
+
+func slide(id: int, it: Dictionary, dt: float) -> void:
+	var b := Boat.fleet[it.boat]
+	var was_moving: bool = it.vel != Vector3.ZERO
+	var res := Deck.slide_step(Vector2(it.pos.x, it.pos.z), Vector2(it.vel.x, it.vel.z), b.global_basis, dt)
+	it.pos = Vector3(res[0].x, b.deck.floor_y, res[0].y)
+	it.vel = Vector3(res[1].x, 0.0, res[1].y)
+	if not multiplayer.is_server():
+		return
+	if b.sunk:
+		remove.rpc(id)
+	elif not b.deck.contains(it.pos.x, it.pos.z):
+		var at := b.to_global(it.pos)
+		move(id, 0, -1, at, b.point_velocity(at) + b.global_basis * it.vel)
+	elif was_moving and it.vel == Vector3.ZERO:
+		move(id, 0, it.boat, it.pos)
+
+
+func fly(id: int, it: Dictionary, dt: float) -> void:
+	it.vel.y -= 9.8 * dt
+	it.pos += it.vel * dt
+	if not multiplayer.is_server():
+		return
+	for b in Boat.fleet:
+		var l := b.to_local(it.pos)
+		if b.sunk or not b.deck.contains(l.x, l.z) or l.y > b.deck.gunwale_y or l.y < b.deck.keel_y - 0.3:
+			continue
+		# Inside the hull: the sea outside may be higher than the deck.
+		if l.y <= b.deck.floor_y:
+			land_aboard(id, it, b, l)
+		return
+	var ground := World.instance.ground_height(it.pos.x, it.pos.z)
+	if it.pos.y > maxf(ground, Sea.height(it.pos.x, it.pos.z)):
+		return
+	# Gone for good: into the sea, or a lantern smashed on the ground.
+	if it.pos.y > ground or (it.kind == LANTERN and it.vel.length() > SMASH_SPEED):
+		remove.rpc(id)
+	else:
+		move(id, 0, -1, Vector3(it.pos.x, ground, it.pos.z))
+
+
+func land_aboard(id: int, it: Dictionary, b: Boat, l: Vector3) -> void:
+	var hit: Vector3 = it.vel - b.point_velocity(it.pos)
+	var at := Vector3(l.x, b.deck.floor_y, l.z)
+	if it.kind == LANTERN and hit.length() > SMASH_SPEED:
+		remove.rpc(id)
+		b.ignite(at)
+		return
+	var skid := b.global_basis.inverse() * hit
+	move(id, 0, b.id, at, Vector3(skid.x, 0.0, skid.z))
+
+
+# --- Drawing ---
+
+func build(kind: int, kg: float) -> Node3D:
+	var node := Node3D.new()
+	add_child(node)
+	match kind:
+		ROD:
+			Greybox.add(node, Greybox.box(Vector3(0.03, 0.03, 1.6)), Color(0.35, 0.22, 0.12), Vector3(0, 0.02, -0.5))
+		BUCKET:
+			var tub := Greybox.cylinder(0.12, 0.25)
+			tub.top_radius = 0.16
+			Greybox.add(node, tub, Color(0.45, 0.47, 0.50), Vector3(0, 0.125, 0))
+		LANTERN:
+			Greybox.add(node, Greybox.box(Vector3(0.16, 0.05, 0.16)), Color(0.15, 0.15, 0.15), Vector3(0, 0.025, 0))
+			Greybox.add(node, Greybox.box(Vector3(0.16, 0.05, 0.16)), Color(0.15, 0.15, 0.15), Vector3(0, 0.275, 0))
+			var glass := Greybox.add(node, Greybox.box(Vector3(0.11, 0.2, 0.11)), Color(1.0, 0.75, 0.35), Vector3(0, 0.15, 0))
+			glass.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			var light := OmniLight3D.new()
+			light.light_color = Color(1.0, 0.68, 0.35)
+			light.light_energy = 2.5
+			light.omni_range = 11.0
+			light.position.y = 0.5
+			node.add_child(light)
+		_:
+			var long := Fish.length(kg)
+			Greybox.add(node, Greybox.box(Vector3(long, long * 0.2, long * 0.2)), FISH_COLORS[kind], Vector3(0, long * 0.1, 0))
+	return node
+
+
+func _process(_delta: float) -> void:
+	for id: int in all:
+		var it: Dictionary = all[id]
+		var node: Node3D = nodes[id]
+		if it.holder != 0:
+			var p: Player = Player.all.get(it.holder)
+			if p:
+				node.global_transform = p.global_transform * Transform3D(Basis(Vector3.RIGHT, 0.5 if it.kind == ROD else 0.0), Vector3(0.3, p.eye_height() - 0.65, -0.6))
+		elif it.boat >= 0:
+			node.global_transform = Boat.fleet[it.boat].global_transform * Transform3D(Basis.IDENTITY, it.pos)
+		else:
+			var tumble := Basis(Vector3.RIGHT, Sea.time * 9.0) if it.vel != Vector3.ZERO else Basis.IDENTITY
+			node.global_transform = Transform3D(tumble, it.pos)

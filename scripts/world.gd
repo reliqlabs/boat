@@ -5,7 +5,9 @@ const EXTENT := 2000.0
 const SPACING := 600.0
 const NO_GROUND := -100.0
 const GRID := 41
-const PIER_WIDTH := 2.4
+const PIER_WIDTH := 3.0
+const PIER_REACH := 16.0  # m beyond the shoreline
+const DOCK_REACH := 35.0  # the starting dock is longer, for the fleet
 const PIER_TOP := 1.0
 const PIER_BOTTOM := -3.0
 const SAND := Color(0.76, 0.70, 0.50)
@@ -14,8 +16,8 @@ const ROCK := Color(0.42, 0.42, 0.40)
 
 static var instance: World
 
-# Sorted by distance from the origin. Keys: pos (x, z), r, h, noise, out (pier direction),
-# pier_start, pier_end, bollard, cell, grid.
+# Sorted by distance from the origin; the first has the starting dock. Keys: pos (x, z), r, h, noise,
+# out (pier direction), shore (radius there), pier_start, pier_end, cell, grid.
 var islands := []
 
 
@@ -36,12 +38,14 @@ func generate(run_seed: int) -> void:
 		noise.frequency = 0.02
 		var isl := {pos = centres[i], r = rng.randf_range(40, 90), h = rng.randf_range(8, 30), noise = noise}
 		var phi := rng.randf() * TAU
+		if i == 0:
+			# The dock lies in the lee of its island, so the wind helps boats leave it.
+			phi = Sea.prevailing + rng.randf_range(-0.6, 0.6)
 		var shore := shore_radius(isl, phi)
+		isl.shore = shore
 		isl.out = Vector2.from_angle(phi)
 		isl.pier_start = isl.pos + isl.out * 0.85 * shore
-		isl.pier_end = isl.pos + isl.out * (shore + 16.0)
-		var tie: Vector2 = isl.pier_end - isl.out * 0.5
-		isl.bollard = Vector3(tie.x, PIER_TOP + 0.2, tie.y)
+		isl.pier_end = isl.pos + isl.out * (shore + (DOCK_REACH if i == 0 else PIER_REACH))
 		islands.append(isl)
 		build_land(isl)
 		build_pier(isl)
@@ -119,12 +123,19 @@ func build_pier(isl: Dictionary) -> void:
 	body.add_child(shape)
 	Greybox.add(body, Greybox.box(size), Color(0.40, 0.30, 0.20))
 	add_child(body)
-	Greybox.add(self, Greybox.cylinder(0.12, 0.4), Color(0.15, 0.15, 0.15), isl.bollard)
+	var across := Vector2(-isl.out.y, isl.out.x) * (PIER_WIDTH / 2.0 - 0.15)
+	for i in range(1, int(size.x / 5.0) + 1):
+		for side in [-1.0, 1.0]:
+			var at: Vector2 = isl.pier_end - isl.out * (i * 5.0 - 4.5) + across * side
+			Greybox.add(self, Greybox.cylinder(0.1, 0.35), Color(0.15, 0.15, 0.15), Vector3(at.x, PIER_TOP + 0.17, at.y))
 
 
 # Same triangle split as the mesh, so feet match the visible ground.
 func ground_height(x: float, z: float) -> float:
+	var ground := NO_GROUND
 	for isl in islands:
+		if on_pier(isl, Vector2(x, z)):
+			ground = PIER_TOP
 		var u: float = (x - isl.pos.x) / isl.cell + (GRID - 1) / 2.0
 		var v: float = (z - isl.pos.y) / isl.cell + (GRID - 1) / 2.0
 		if u < 0.0 or v < 0.0 or u >= GRID - 1 or v >= GRID - 1:
@@ -139,8 +150,8 @@ func ground_height(x: float, z: float) -> float:
 		var h := h00 + u * (h10 - h00) + v * (h01 - h00)
 		if u + v > 1.0:
 			h = h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
-		return maxf(h, PIER_TOP) if on_pier(isl, Vector2(x, z)) else h
-	return NO_GROUND
+		return maxf(h, ground)
+	return ground
 
 
 func on_pier(isl: Dictionary, p: Vector2) -> bool:
@@ -149,20 +160,33 @@ func on_pier(isl: Dictionary, p: Vector2) -> bool:
 	return along >= 0.0 and along <= isl.pier_start.distance_to(isl.pier_end) and absf(rel.cross(isl.out)) <= PIER_WIDTH / 2.0
 
 
-# Vector3.INF if none is in range.
-func nearest_bollard(p: Vector3, max_dist: float) -> Vector3:
+# Closest point on any pier's edge to tie a line to. Vector3.INF if none is in range.
+func nearest_tie(p: Vector3, max_dist: float) -> Vector3:
 	var found := Vector3.INF
 	for isl in islands:
-		var d := p.distance_to(isl.bollard)
+		var rel := Vector2(p.x, p.z) - (isl.pier_start as Vector2)
+		var side := Vector2(-isl.out.y, isl.out.x)
+		var along := clampf(rel.dot(isl.out), 0.0, isl.pier_start.distance_to(isl.pier_end))
+		var across := clampf(rel.dot(side), -PIER_WIDTH / 2.0, PIER_WIDTH / 2.0)
+		var at: Vector2 = isl.pier_start + isl.out * along + side * across
+		var tie := Vector3(at.x, PIER_TOP, at.y)
+		var d := p.distance_to(tie)
 		if d <= max_dist:
 			max_dist = d
-			found = isl.bollard
+			found = tie
 	return found
 
 
-# Alongside the first island's pier, bow pointing out to sea.
-func start_transform() -> Transform3D:
+# A point on the starting dock: metres out from the shoreline, and across from its centre line.
+func dock_point(along: float, across: float) -> Vector3:
 	var isl: Dictionary = islands[0]
-	var out: Vector2 = isl.out
-	var at: Vector2 = isl.pier_end - out * 2.0 + Vector2(-out.y, out.x) * 2.3
-	return Transform3D(Basis.looking_at(Vector3(out.x, 0, out.y), Vector3.UP), Vector3(at.x, 0.2, at.y))
+	var at: Vector2 = isl.pos + isl.out * (isl.shore + along) + Vector2(-isl.out.y, isl.out.x) * across
+	return Vector3(at.x, PIER_TOP, at.y)
+
+
+# Alongside the starting dock, bow pointing out to sea. side is -1 or 1.
+func berth(side: float, along: float, beam: float) -> Transform3D:
+	var at := dock_point(along, side * (PIER_WIDTH / 2.0 + beam / 2.0 + 0.35))
+	at.y = 0.2
+	var out: Vector2 = islands[0].out
+	return Transform3D(Basis.looking_at(Vector3(out.x, 0, out.y), Vector3.UP), at)

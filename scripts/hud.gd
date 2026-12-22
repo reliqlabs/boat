@@ -4,6 +4,7 @@ var game: Game
 var tint := ColorRect.new()
 var dot := ColorRect.new()
 var prompt := Label.new()
+var hands := Label.new()
 var bite := Label.new()
 var tension := ProgressBar.new()
 var info := Label.new()
@@ -21,6 +22,7 @@ func _ready() -> void:
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(dot)
 	add_label(prompt, 0.62, 14)
+	add_label(hands, 0.93, 12)
 	add_label(bite, 0.38, 48)
 	bite.text = "!"
 	add_label(status, 0.25, 18)
@@ -92,13 +94,14 @@ func _process(_delta: float) -> void:
 	if not p:
 		status.text = "Connecting..."
 		return
-	var boat := game.boat
 	prompt.text = p.prompt
+	var held := game.items.held_by(p.peer)
+	hands.text = "%s   G: throw  Q: put down" % Items.title(held) if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
-	status.text = status_text(p, boat)
-	info.text = info_text(p, boat)
+	status.text = status_text(p)
+	info.text = info_text(p)
 	var eye := p.camera.global_position
 	if p.state == Player.DEAD:
 		tint.color = Color.BLACK
@@ -108,25 +111,29 @@ func _process(_delta: float) -> void:
 		tint.color = Color.TRANSPARENT
 
 
-func status_text(p: Player, boat: Boat) -> String:
-	if boat.sunk:
-		return "The boat sank. Host: press N for a new sea"
+func status_text(p: Player) -> String:
+	if game.all_sunk():
+		return "Every boat has sunk. Host: press N for a new sea"
 	if p.state == Player.DEAD:
-		return "You drowned. Back aboard in %d" % ceili(p.dead_t)
+		return "You drowned. Back on the dock in %d" % ceili(p.dead_t)
 	if p.in_water:
 		return "You can't swim!"
+	if p.is_on_boat() and p.boat.fire > 0.0:
+		return "The boat is on fire!"
 	return p.note if p.note_t > 0.0 else ""
 
 
-func info_text(p: Player, boat: Boat) -> String:
-	var lines := ["Players: %d" % game.players.get_child_count(), "Tool: %s" % ["hands", "rod", "bucket"][p.tool]]
-	if p.is_on_boat() and boat.bilge > 1.0:
-		lines.append("Water: %d kg" % roundi(boat.bilge))
-	if boat.fish or boat.best:
-		var kg := 0.0
-		for f in boat.fish:
-			kg += f[2]
-		lines.append("Fish aboard: %d (%.1f kg)" % [boat.fish.size(), kg])
-	if boat.best:
-		lines.append("Best: %s %.1f kg" % [Fish.KINDS[boat.best[0]].name, boat.best[1]])
+func info_text(p: Player) -> String:
+	var hour := DayCycle.hour()
+	var lines := ["%02d:%02d" % [int(hour), int(fmod(hour, 1.0) * 60.0)], "Players: %d" % game.players.get_child_count()]
+	if p.is_on_boat():
+		lines.append("Aboard: %s" % p.boat.spec.name)
+		if p.boat.bilge > 1.0:
+			lines.append("Water: %d kg" % roundi(p.boat.bilge))
+		var catch := game.items.all.values().filter(func(it: Dictionary) -> bool: return it.kind < Items.ROD and it.boat == p.boat_id)
+		if catch:
+			lines.append("Fish aboard: %d (%.1f kg)" % [catch.size(), catch.reduce(func(sum: float, it: Dictionary) -> float: return sum + it.kg, 0.0)])
+	var best := game.items.best
+	if best:
+		lines.append("Best: %s %.1f kg" % [Fish.KINDS[best[0]].name, best[1]])
 	return "\n".join(lines)

@@ -8,10 +8,12 @@ uniform vec4 wave_a[4]; // dir.x, dir.z, k, amplitude
 uniform vec4 wave_b[4]; // omega, phase
 uniform vec3 albedo : source_color;
 
-// The hull is cut out of the surface, or the sea would show inside the cockpit.
-uniform mat4 boat_inverse;
-uniform vec2 half_beams[6]; // z, half-beam; mirrors Deck.HALF
-uniform float gunwale;
+// Hulls are cut out of the surface, or the sea would show inside their cockpits.
+const int MAX_BOATS = 8;
+uniform int boat_count = 0;
+uniform mat4 boat_inverse[MAX_BOATS];
+uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale height
+uniform vec2 profile[6]; // Deck.PROFILE
 
 varying vec3 world;
 
@@ -30,12 +32,17 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 p = (boat_inverse * vec4(world, 1.0)).xyz;
-	if (abs(p.z) < 1.88 && p.y < gunwale && p.y > -1.0) {
+	for (int n = 0; n < boat_count; n++) {
+		vec3 p = (boat_inverse[n] * vec4(world, 1.0)).xyz;
+		float z = p.z / hull[n].x;
+		float x = abs(p.x) / hull[n].y;
+		if (abs(z) > 0.99 || x > 1.0 || p.y > hull[n].z || p.y < -1.5) {
+			continue;
+		}
 		for (int i = 1; i < 6; i++) {
-			if (p.z <= half_beams[i].x) {
-				float t = (p.z - half_beams[i - 1].x) / (half_beams[i].x - half_beams[i - 1].x);
-				if (abs(p.x) < 0.97 * mix(half_beams[i - 1].y, half_beams[i].y, t)) {
+			if (z <= profile[i].x) {
+				float t = (z - profile[i - 1].x) / (profile[i].x - profile[i - 1].x);
+				if (x < 0.97 * mix(profile[i - 1].y, profile[i].y, t)) {
 					discard;
 				}
 				break;

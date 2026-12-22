@@ -5,22 +5,34 @@ const SMOKE_TIMEOUT := 20.0
 var run_seed := 0
 var run_id := 0
 var world := World.new()
-var boat := Boat.new()
+var boats: Array[Boat] = []
+var items := Items.new()
 var players := Node3D.new()
 var spawner := MultiplayerSpawner.new()
 var smoke_t := 0.0
+# Replicated by SyncSea; waves, wind and the sun all follow it.
+var sea_time: float:
+	get:
+		return Sea.time
+	set(value):
+		if not is_multiplayer_authority() and absf(Sea.time - value) > 0.25:
+			Sea.time = value
 
 
 func _ready() -> void:
 	# Every networked node must exist before the peer opens, or a joining client drops the host's packets.
 	add_named(world, "World")
-	add_named(boat, "Boat")
+	for i in Fleet.BERTHS.size():
+		boats.append(Boat.new(Fleet.BERTHS[i][0]))
+		add_named(boats[i], "Boat%d" % i)
+	add_named(items, "Items")
 	add_named(players, "Players")
 	spawner.spawn_path = ^"../Players"
 	spawner.spawn_function = _spawn_player
 	add_named(spawner, "Spawner")
+	add_child(Sync.make("SyncSea", 0.5, ["sea_time"]))
 	add_named(Water.new(), "Water")
-	build_sky()
+	add_named(DayCycle.new(), "DayCycle")
 	var smoke := OS.get_cmdline_user_args().has("--smoke")
 	set_process(smoke)
 
@@ -32,7 +44,8 @@ func _ready() -> void:
 		start_run(randi(), 1)
 		spawner.spawn(1)
 	else:
-		boat.follow_host()
+		for b in boats:
+			b.follow_host()
 		multiplayer.connected_to_server.connect(_on_connected)
 		multiplayer.connection_failed.connect(_on_lost.bind("Could not reach the host"))
 		multiplayer.server_disconnected.connect(_on_lost.bind("Host left"))
@@ -43,37 +56,21 @@ func add_named(node: Node, node_name: String) -> void:
 	add_child(node)
 
 
-func build_sky() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.55, 0.62, 0.68)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.6, 0.65, 0.7)
-	env.fog_enabled = true
-	env.fog_light_color = env.background_color
-	env.fog_density = 0.0018
-	var sky := WorldEnvironment.new()
-	sky.environment = env
-	add_child(sky)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	add_child(sun)
-
-
 # Only runs with --smoke.
 func _process(delta: float) -> void:
 	smoke_t += delta
-	if Player.mine and boat.net_pos != Vector3.ZERO:
+	if Player.mine and boats[-1].net_pos != Vector3.ZERO and items.all:
 		print("SMOKE OK")
 		get_tree().quit(0)
 	elif smoke_t > SMOKE_TIMEOUT:
-		print("SMOKE FAILED: player %s, boat at %s" % [Player.mine, boat.net_pos])
+		print("SMOKE FAILED: player %s, boat at %s, %d items" % [Player.mine, boats[-1].net_pos, items.all.size()])
 		get_tree().quit(1)
 
 
 func _physics_process(_dt: float) -> void:
 	if multiplayer.is_server():
-		boat.drop_absent_crew()
+		for b in boats:
+			b.drop_absent_crew()
 
 
 func _spawn_player(id: int) -> Node:
@@ -83,7 +80,6 @@ func _spawn_player(id: int) -> Node:
 
 
 func _on_peer_left(id: int) -> void:
-	boat.release_fish(id)
 	var p := players.get_node_or_null(str(id))
 	if p:
 		p.free()
@@ -106,6 +102,7 @@ func hello() -> void:
 	if players.has_node(str(id)):
 		return
 	start_run.rpc_id(id, run_seed, run_id)
+	items.send_all(id)
 	spawner.spawn(id)
 
 
@@ -117,11 +114,17 @@ func start_run(new_seed: int, id: int) -> void:
 	world.generate(run_seed)
 	if multiplayer.is_server():
 		Sea.time = 0.0
-		boat.reset(world.start_transform(), world.islands[0].bollard)
-	# Clients would otherwise be thrown off the new boat until the next sync clears this.
-	boat.sunk = false
+		for i in boats.size():
+			boats[i].reset(world.berth(Fleet.BERTHS[i][1], Fleet.BERTHS[i][2], boats[i].spec.beam))
+		items.stock()
+	for b in boats:
+		b.sunk = false  # on clients, the next sync is too late for whoever boards at once
 	if Player.mine:
-		Player.mine.respawn_aboard()
+		Player.mine.respawn()
+
+
+func all_sunk() -> bool:
+	return boats.all(func(b: Boat) -> bool: return b.sunk)
 
 
 # Host only.
@@ -130,5 +133,5 @@ func new_run() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_pressed() and event.physical_keycode == KEY_N and boat.sunk and multiplayer.is_server():
+	if event.is_pressed() and event.physical_keycode == KEY_N and all_sunk() and multiplayer.is_server():
 		new_run()

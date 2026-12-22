@@ -10,27 +10,31 @@ const SINK_SPEED := 0.35
 const GRAB_TIME := 3.0  # how long after falling in the gunwale is still in reach
 const CLIMB_REACH := 0.7
 const CLIMB_TIME := 1.5
-const CLIMB_FEET := -0.6  # boat-local y while hanging on the gunwale
+const CLIMB_DROP := 0.8  # feet below the gunwale while hanging on it
 const DROWN_TIME := 8.0
 const RESPAWN_TIME := 15.0
 const LOOK_SPEED := 0.0022
 const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
-const ROD := 1
-const BUCKET := 2
 const BAIL_COOLDOWN := 0.8
 
 static var mine: Player
+static var all := {}  # peer id -> Player
 
-var state := ABOARD
+var state := WORLD
+var boat_id := 0  # index in Boat.fleet; only meaningful when ABOARD or CLIMB
 var pos := Vector3.ZERO  # feet; boat-local when ABOARD or CLIMB, world otherwise
 var yaw := 0.0  # relative to the boat when ABOARD or CLIMB, world otherwise
 var pitch := 0.0
 var crouch := false
-var tool := 0  # 0 hands, 1 rod, 2 bucket
 var bobber := Vector3.INF  # world; INF means no line out
 var tension := 0.0  # N
 var display_name := ""
+
+var peer := 0
+var boat: Boat:
+	get:
+		return Boat.fleet[boat_id]
 
 # Owner only from here on.
 var paused := false
@@ -44,7 +48,7 @@ var dead_t := 0.0
 var climb_t := 0.0
 var bail_t := 0.0
 var aim := ""  # station name E would use
-var aim_fish := 0  # fish id E would pick up
+var aim_item := 0  # item id E would pick up
 var note := ""  # short HUD message
 var note_t := 0.0
 var fishing := Fishing.new(self)
@@ -55,26 +59,36 @@ var label := Label3D.new()
 var float_mesh: MeshInstance3D  # the bobber
 var camera: Camera3D
 var shown_pos := Vector3.ZERO
-var shown_state := -1
+var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
 
 
 func _init() -> void:
-	add_child(Sync.make("Sync", 0.05, ["state", "pos", "yaw", "pitch", "crouch", "tool", "bobber", "tension", "display_name"]))
+	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "bobber", "tension", "display_name"]))
 
 
 func _enter_tree() -> void:
-	set_multiplayer_authority(name.to_int())
-	add_to_group("players")
+	peer = name.to_int()
+	set_multiplayer_authority(peer)
+	all[peer] = self
 
 
 func _exit_tree() -> void:
+	all.erase(peer)
 	if mine == self:
 		mine = null
 
 
+# The player behind the current RPC. Null off the host, so no peer can drive another's copy.
+static func caller(node: Node) -> Player:
+	if not node.multiplayer.is_server():
+		return null
+	var id := node.multiplayer.get_remote_sender_id()
+	return all.get(id if id != 0 else node.multiplayer.get_unique_id())
+
+
 func _ready() -> void:
 	capsule.radius = 0.25
-	body = Greybox.add(self, capsule, Color.from_hsv(fmod(name.to_int() * 0.618034, 1.0), 0.6, 0.8))
+	body = Greybox.add(self, capsule, Color.from_hsv(fmod(peer * 0.618034, 1.0), 0.6, 0.8))
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
 	float_mesh = Greybox.add(self, Greybox.sphere(0.12), Color(0.9, 0.2, 0.1))
@@ -89,14 +103,17 @@ func _ready() -> void:
 	add_child(camera)
 	camera.make_current()
 	display_name = Net.steam.getPersonaName() if Net.steam else "Player %s" % name
-	respawn_aboard()
+	respawn()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func respawn_aboard() -> void:
-	state = ABOARD
-	pos = Vector3(randf_range(-0.3, 0.3), Deck.FLOOR_Y, randf_range(-1.0, 1.3))
-	yaw = 0.0
+# On the starting dock, facing the boats.
+func respawn() -> void:
+	fishing.stop()
+	state = WORLD
+	pos = World.instance.dock_point(randf_range(3.0, 20.0), randf_range(-0.7, 0.7))
+	var out: Vector2 = World.instance.islands[0].out
+	yaw = atan2(-out.x, -out.y)
 	slide_vel = Vector2.ZERO
 	stun = 0.0
 	vy = 0.0
@@ -104,11 +121,14 @@ func respawn_aboard() -> void:
 	sink_t = 0.0
 	dead_t = 0.0
 	climb_t = 0.0
-	fishing.stop()
 
 
 func is_on_boat() -> bool:
 	return state == ABOARD or state == CLIMB
+
+
+func feet() -> Vector3:
+	return boat.to_global(pos) if is_on_boat() else pos
 
 
 func eye_height() -> float:
@@ -116,18 +136,18 @@ func eye_height() -> float:
 
 
 func heading() -> float:
-	return yaw + (Boat.instance.global_rotation.y if is_on_boat() else 0.0)
+	return yaw + (boat.global_rotation.y if is_on_boat() else 0.0)
 
 
 func _process(delta: float) -> void:
 	# Smooth remote players, but not across a change of coordinate frame.
-	if is_multiplayer_authority() or state != shown_state:
+	var frame := [state, boat_id]
+	if is_multiplayer_authority() or frame != shown_frame:
 		shown_pos = pos
 	else:
 		shown_pos = shown_pos.lerp(pos, 1.0 - exp(-12.0 * delta))
-	shown_state = state
-	var feet := Boat.instance.to_global(shown_pos) if is_on_boat() else shown_pos
-	global_transform = Transform3D(Basis(Vector3.UP, heading()), feet)
+	shown_frame = frame
+	global_transform = Transform3D(Basis(Vector3.UP, heading()), boat.to_global(shown_pos) if is_on_boat() else shown_pos)
 	float_mesh.visible = bobber.is_finite()
 	if float_mesh.visible:
 		float_mesh.global_position = bobber
@@ -149,10 +169,25 @@ func key(code: Key) -> bool:
 	return not paused and Input.is_physical_key_pressed(code)
 
 
+func clicking() -> bool:
+	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+
+
+func cancelling() -> bool:
+	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+
+
 # WASD in the current frame's (x, z), at most length 1.
 func move_dir() -> Vector2:
 	var v := Vector2(float(key(KEY_D)) - float(key(KEY_A)), float(key(KEY_S)) - float(key(KEY_W)))
 	return v.limit_length().rotated(-yaw)
+
+
+# Heavy items slow their carrier down.
+func walk_speed() -> float:
+	var speed := CREEP if crouch or in_water else WALK
+	var haul := Items.instance.held_by(peer)
+	return speed * clampf(1.0 - haul.kg / 120.0, 0.15, 1.0) if haul else speed
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -161,16 +196,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		yaw = wrapf(yaw - event.screen_relative.x * LOOK_SPEED, -PI, PI)
 		pitch = clampf(pitch - event.screen_relative.y * LOOK_SPEED, -deg_to_rad(85), deg_to_rad(85))
-
-
-	elif event is InputEventKey and event.pressed and not event.echo:
+	elif event is InputEventKey and event.pressed and not event.echo and state != DEAD:
 		match event.physical_keycode:
 			KEY_E:
 				interact()
 			KEY_G:
-				Boat.instance.drop_fish.rpc_id(1)
-			KEY_1, KEY_2, KEY_3:
-				tool = event.physical_keycode - KEY_1
+				Items.instance.throw_held.rpc_id(1, -camera.global_basis.z)
+			KEY_Q:
+				Items.instance.put_down.rpc_id(1)
 
 
 func _physics_process(dt: float) -> void:
@@ -178,7 +211,7 @@ func _physics_process(dt: float) -> void:
 		return
 	prompt = ""
 	aim = ""
-	aim_fish = 0
+	aim_item = 0
 	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not in_water
@@ -192,19 +225,17 @@ func _physics_process(dt: float) -> void:
 			tick_climb(dt)
 		DEAD:
 			dead_t -= dt
-			if dead_t <= 0.0 and not Boat.instance.sunk:
-				respawn_aboard()
+			if dead_t <= 0.0:
+				respawn()
 
 
 func interact() -> void:
-	if state != ABOARD:
-		return
-	var held := Boat.instance.station_of(name.to_int())
+	var held := boat.station_of(peer) if state == ABOARD else ""
 	var station := held if held != "" else aim
 	if station != "":
-		Boat.instance.req_station.rpc_id(1, station)
-	elif aim_fish != 0:
-		Boat.instance.pick_fish.rpc_id(1, aim_fish)
+		boat.req_station.rpc_id(1, station)
+	elif aim_item != 0:
+		Items.instance.take.rpc_id(1, aim_item)
 
 
 func say(text: String) -> void:
@@ -221,37 +252,40 @@ func knock(v: Vector2) -> void:
 
 
 # Smallest angle from the view direction wins. INF if out of range or out of view.
-func aim_angle(local_target: Vector3) -> float:
-	var to := Boat.instance.to_global(local_target) - camera.global_position
+func aim_angle(target: Vector3) -> float:
+	var to := target - camera.global_position
 	var angle := to.angle_to(-camera.global_basis.z)
 	return angle if to.length() <= AIM_RANGE and angle <= AIM_CONE else INF
 
 
 func pick_target() -> void:
-	var boat := Boat.instance
 	var nearest := INF
-	for station: String in Boat.STATIONS:
-		var at: Vector2 = Boat.STATIONS[station]
-		if boat.stations.has(station) or at.distance_to(Vector2(pos.x, pos.z)) > Boat.REACH:
-			continue
-		if station == "moor" and not boat.moored and not boat.bollard_in_reach().is_finite():
-			continue
-		var angle := aim_angle(Vector3(at.x, 0.3, at.y))
-		if angle < nearest:
-			nearest = angle
-			aim = station
-			prompt = station_prompt(station)
-	if boat.carried_by(name.to_int()):
+	if state == ABOARD:
+		for station: String in boat.places:
+			var at: Vector2 = boat.places[station]
+			if boat.stations.has(station) or at.distance_to(Vector2(pos.x, pos.z)) > Boat.REACH:
+				continue
+			if station == "moor" and not boat.moored and boat.find_ties().is_empty():
+				continue
+			var angle := aim_angle(boat.to_global(Vector3(at.x, boat.deck.floor_y + 0.45, at.y)))
+			if angle < nearest:
+				nearest = angle
+				aim = station
+				prompt = station_prompt(station)
+	if Items.instance.held_by(peer):
 		return
-	for f in boat.fish:
-		if f[4] != 0 or pos.distance_to(f[3]) > Boat.FISH_REACH:
+	var here := feet()
+	for id: int in Items.instance.all:
+		var it: Dictionary = Items.instance.all[id]
+		var at := Items.instance.world_pos(it)
+		if it.holder != 0 or at.distance_to(here) > Items.REACH:
 			continue
-		var angle := aim_angle(f[3])
+		var angle := aim_angle(at)
 		if angle < nearest:
 			nearest = angle
 			aim = ""
-			aim_fish = f[0]
-			prompt = "E: carry %s (%.1f kg)" % [Fish.KINDS[f[1]].name, f[2]]
+			aim_item = id
+			prompt = "E: pick up %s" % Items.title(it)
 
 
 func station_prompt(station: String) -> String:
@@ -265,68 +299,62 @@ func station_prompt(station: String) -> String:
 		"jib_s":
 			return "E: take the starboard jib sheet"
 		"board":
-			return "E: raise centerboard" if Boat.instance.board > 0.5 else "E: lower centerboard"
+			return "E: raise centerboard" if boat.board > 0.5 else "E: lower centerboard"
+		"halyard":
+			return "E: lower the sails" if boat.hoist > 0.5 else "E: raise the sails"
 		_:
-			return "E: cast off" if Boat.instance.moored else "E: moor"
+			return "E: cast off" if boat.moored else "E: moor"
 
 
 func work_station(station: String) -> void:
-	var at: Vector2 = Boat.STATIONS[station]
-	pos = Vector3(at.x, Deck.FLOOR_Y, at.y)
+	var at: Vector2 = boat.places[station]
+	pos = Vector3(at.x, boat.deck.floor_y, at.y)
 	slide_vel = Vector2.ZERO
 	var v := float(key(KEY_W)) - float(key(KEY_S))
 	prompt = "W: sheet in  S: ease  E: let go"
 	if station == "tiller":
 		v = float(key(KEY_D)) - float(key(KEY_A))
 		prompt = "A/D: tiller  E: let go"
-	elif v > 0.0 and Boat.instance.jib_side == {"jib_p": 1, "jib_s": -1}.get(station, 2):
+	elif v > 0.0 and boat.jib_side == {"jib_p": 1, "jib_s": -1}.get(station, 2):
 		prompt = "The other jib sheet is still cleated"
-	Boat.instance.station_axis_in.rpc_id(1, station, v)
+	boat.station_axis_in.rpc_id(1, station, v)
 
 
-func use_tool(dt: float, haul: Array) -> void:
-	if tool == ROD and not haul:
+func use_item(dt: float) -> void:
+	var kind := Items.instance.held_kind(peer)
+	if kind == Items.ROD:
 		fishing.tick(dt)
 	elif fishing.state != Fishing.IDLE:
 		fishing.stop()
-	if tool == BUCKET and bail_t == 0.0 and clicking():
+	if kind == Items.BUCKET and bail_t == 0.0 and clicking():
 		bail_t = BAIL_COOLDOWN
-		Boat.instance.bail.rpc_id(1)
-
-
-func clicking() -> bool:
-	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-
-
-func cancelling() -> bool:
-	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		boat.bail.rpc_id(1)
 
 
 func tick_aboard(dt: float) -> void:
-	var station := Boat.instance.station_of(name.to_int())
-	if station != "" and not Boat.instance.sunk:
+	var station := boat.station_of(peer)
+	if station != "" and not boat.sunk:
 		fishing.stop()
 		work_station(station)
 		return
 	pick_target()
-	var haul := Boat.instance.carried_by(name.to_int())
-	use_tool(dt, haul)
+	use_item(dt)
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
-	var speed := CREEP if crouch else WALK
-	if haul:
-		speed *= clampf(1.0 - haul[2] / 120.0, 0.15, 1.0)
-	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Boat.instance.global_basis, dt, fishing.drag())
+	var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, boat.global_basis, dt, fishing.drag())
 	slide_vel = res[1]
-	var p: Vector2 = res[0] + walk * speed * dt
-	pos = Vector3(p.x, Deck.FLOOR_Y, p.y)
-	if Boat.instance.sunk or not Deck.contains(p.x, p.y):
+	var p: Vector2 = res[0] + walk * walk_speed() * dt
+	pos = Vector3(p.x, boat.deck.floor_y, p.y)
+	if boat.sunk or not boat.deck.contains(p.x, p.y):
 		leave_boat(walk)
 
 
+# A long step carries you onto a pier or the next boat. Otherwise you go in.
 func leave_boat(walk: Vector2) -> void:
-	var step := walk.normalized().rotated(-Boat.instance.global_rotation.y) * 0.8
+	var step := walk.normalized().rotated(-boat.global_rotation.y) * 0.8
 	to_world()
 	var ashore := pos + Vector3(step.x, 0.0, step.y)
+	if walk != Vector2.ZERO and board_at(ashore):
+		return
 	var ground := World.instance.ground_height(ashore.x, ashore.z)
 	if ground > Sea.height(ashore.x, ashore.z) + 0.3:
 		pos = Vector3(ashore.x, ground, ashore.z)
@@ -334,25 +362,36 @@ func leave_boat(walk: Vector2) -> void:
 
 func to_world() -> void:
 	fishing.stop()
-	pos = Boat.instance.to_global(pos)
-	yaw = wrapf(yaw + Boat.instance.global_rotation.y, -PI, PI)
+	pos = boat.to_global(pos)
+	yaw = wrapf(yaw + boat.global_rotation.y, -PI, PI)
 	state = WORLD
 	slide_vel = Vector2.ZERO
 	vy = 0.0
 
 
-func to_boat(new_state: int, local: Vector3) -> void:
+func to_boat(b: Boat, new_state: int, local: Vector3) -> void:
+	boat_id = b.id
 	pos = local
-	yaw = wrapf(yaw - Boat.instance.global_rotation.y, -PI, PI)
+	yaw = wrapf(yaw - b.global_rotation.y, -PI, PI)
 	state = new_state
 	slide_vel = Vector2.ZERO
 	in_water = false
 
 
+# Steps onto whichever boat's deck is under a world point.
+func board_at(p: Vector3) -> bool:
+	for b in Boat.fleet:
+		var l := b.to_local(p)
+		if not b.sunk and l.y > -1.5 and l.y < 1.6 and b.deck.contains(l.x, l.z):
+			to_boat(b, ABOARD, Vector3(l.x, b.deck.floor_y, l.z))
+			return true
+	return false
+
+
 func tick_world(dt: float) -> void:
 	# Nobody can swim: in deep water only feet on the bottom get you anywhere.
 	if not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01:
-		var step := move_dir() * (CREEP if crouch or in_water else WALK) * dt
+		var step := move_dir() * walk_speed() * dt
 		pos += Vector3(step.x, 0.0, step.y)
 	vy -= 9.8 * dt
 	pos.y += vy * dt
@@ -364,12 +403,10 @@ func tick_world(dt: float) -> void:
 	# The slack keeps a sinking player in the water while a wave drops away.
 	var slack := 0.3 if in_water else 0.0
 	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
-	var boat := Boat.instance
 	if not in_water:
 		sink_t = 0.0
-		var l := boat.to_local(pos)
-		if not boat.sunk and l.y > -1.5 and l.y < 1.6 and Deck.contains(l.x, l.z):
-			to_boat(ABOARD, Vector3(l.x, Deck.FLOOR_Y, l.z))
+		pick_target()
+		board_at(pos)
 		return
 	sink_t += dt
 	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)
@@ -378,37 +415,40 @@ func tick_world(dt: float) -> void:
 		state = DEAD
 		dead_t = RESPAWN_TIME
 		in_water = false
-	elif sink_t < GRAB_TIME and not boat.sunk:
-		flail_by_hull(boat.to_local(Vector3(pos.x, water, pos.z)))
+	elif sink_t < GRAB_TIME:
+		for b in Boat.fleet:
+			if not b.sunk and flail_by_hull(b, b.to_local(Vector3(pos.x, water, pos.z))):
+				return
 
 
 # The hull pushes people in the water aside, and its edge can be grabbed. l is boat-local, at the surface.
-func flail_by_hull(l: Vector3) -> void:
+func flail_by_hull(b: Boat, l: Vector3) -> bool:
 	if absf(l.y) > 1.5:
-		return
-	var edge := Deck.nearest_edge(l.x, l.z)
+		return false
+	var edge := b.deck.nearest_edge(l.x, l.z)
 	var at: Vector2 = edge[0]
-	if Deck.contains(l.x, l.z):
+	if b.deck.contains(l.x, l.z):
 		var out: Vector2 = at + edge[1] * 0.15
-		var pushed := Boat.instance.to_global(Vector3(out.x, l.y, out.y))
+		var pushed := b.to_global(Vector3(out.x, l.y, out.y))
 		pos.x = pushed.x
 		pos.z = pushed.z
 	if at.distance_to(Vector2(l.x, l.z)) > CLIMB_REACH:
-		return
+		return false
 	prompt = "Hold E: climb aboard"
 	if key(KEY_E):
 		climb_t = 0.0
-		to_boat(CLIMB, Vector3(at.x, CLIMB_FEET, at.y))
+		to_boat(b, CLIMB, Vector3(at.x, b.deck.gunwale_y - CLIMB_DROP, at.y))
+	return true
 
 
 func tick_climb(dt: float) -> void:
-	if not key(KEY_E) or Boat.instance.sunk:
+	if not key(KEY_E) or boat.sunk:
 		to_world()
 		return
 	prompt = "Climbing..."
 	climb_t += dt
 	if climb_t < CLIMB_TIME:
 		return
-	var normal: Vector2 = Deck.nearest_edge(pos.x, pos.z)[1]
-	pos = Vector3(move_toward(pos.x, 0.0, 0.3 * absf(normal.x)), Deck.FLOOR_Y, pos.z - 0.3 * normal.y)
+	var normal: Vector2 = boat.deck.nearest_edge(pos.x, pos.z)[1]
+	pos = Vector3(move_toward(pos.x, 0.0, 0.3 * absf(normal.x)), boat.deck.floor_y, pos.z - 0.3 * normal.y)
 	state = ABOARD

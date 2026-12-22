@@ -1,93 +1,111 @@
 class_name Boat extends RigidBody3D
 
-const HULL_MASS := 110.0
 const MAX_RUDDER := deg_to_rad(35.0)
 const SWING := deg_to_rad(240.0)  # rad/s, how fast the boom and jib cross the boat in a full breeze
 const SWING_WIND := 5.0  # m/s of apparent wind for full swing speed; light air must not flog the boom
+const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind is past this on the other
 const JIB_MIN := deg_to_rad(10.0)
 const JIB_MAX := deg_to_rad(80.0)
-const RUDDER_AT := Vector3(0, -0.5, 1.95)
-const BOW_CLEAT := Vector3(0, 0.2, -1.8)
-const MOORING_SCOPE := 3.0
-const MOORING_REACH := 6.0
-const STATIONS := {  # boat-local (x, z)
-	"tiller": Vector2(0, 1.45),
-	"main": Vector2(0, 0.7),
-	"jib_p": Vector2(-0.5, -0.4),
-	"jib_s": Vector2(0.5, -0.4),
-	"board": Vector2(0, -0.2),
-	"moor": Vector2(0, -1.5),
-}
+const HOIST_TIME := 2.0
+const LINE_REACH := 4.0  # m from a cleat to the pier
+const SHOVE := 0.6  # m/s
 const HELD := ["tiller", "main", "jib_p", "jib_s"]
 const REACH := 1.5
 const SCOOP := 4.0  # kg
-const FISH_REACH := 1.6
-const MAX_FISH := 24  # keeps the sync packet under one MTU
 const KNOCK_SPEED := 6.0
-const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind is past this on the other
+const HEAD_HEIGHT := 1.7  # a boom higher than this above the deck clears everyone
+const FIRE_GROWTH := 1.0 / 25.0  # per s
+const BURN_RATE := 1.0 / 60.0  # per s, fully ablaze
+const DOUSE := 0.12  # fire put out by one bucket
 
-static var instance: Boat
+static var fleet: Array[Boat] = []
+
+var id := 0  # index in fleet, the same on every peer
+var spec: Dictionary
+var deck: Deck
+var hydro: Hydro
+var size: float  # length relative to the 3.8 m dinghy the rig is drawn for
+var hull_inertia: Vector3
+var places := {}  # station name -> boat-local (x, z)
 
 var net_pos := Vector3.ZERO
 var net_rot := Quaternion.IDENTITY
-var sea_time := 0.0:
-	set(value):
-		sea_time = value
-		if not is_multiplayer_authority() and absf(Sea.time - value) > 0.25:
-			Sea.time = value
 var rudder := 0.0  # blade angle, rad
-var main_trim := deg_to_rad(40.0)  # sheet limit
+var main_trim := 0.0  # sheet limit
 var boom := 0.0
+var hoist := 0.0  # sails: 0 down .. 1 up
 var jib_side := 0  # -1 port sheet cleated, +1 starboard, 0 released
-var jib_trim := JIB_MAX
+var jib_trim := 0.0
 var jib_angle := 0.0
 var board := 1.0  # 0 up .. 1 down
 var bilge := 0.0  # kg of water aboard
 var moored := false
-var bollard := Vector3.ZERO
 var stations := {}  # station name -> peer id
-var fish := []  # [id, species, mass, pos (boat-local), carrier peer id or 0]
-var best := []  # [species, mass] of the heaviest fish landed this run
 var aw_angle := 0.0  # apparent wind flag angle at the mast
+var fire := 0.0  # 0 out .. 1 fully ablaze
+var fire_at := Vector3.ZERO  # boat-local
+var burnt := 0.0  # 0 sound .. 1 burnt through
 var sunk := false
 
 # Host only from here on.
 var axis := {}  # station name -> input in [-1, 1]
 var board_target := 1.0
+var hoist_target := 0.0
+var lines := []  # mooring lines: [cleat (boat-local), tie (world), scope]
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
 var knocked_at := {}  # peer id -> Sea.time
 var bailed_at := {}  # peer id -> Sea.time
-var next_fish_id := 1
-var fish_vel := {}  # fish id -> boat-local (x, z) velocity
 
 
-func _init() -> void:
+func _init(kind := Fleet.DINGHY) -> void:
+	spec = Fleet.KINDS[kind]
+	deck = Deck.new(spec.length, spec.beam, spec.depth)
+	hydro = Hydro.new(deck, spec.depth, spec.mass)
+	size = spec.length / 3.8
+	places = {
+		"tiller": Vector2(0, 1.45) * size,
+		"main": Vector2(0, 0.7) * size,
+		"board": Vector2(0, -0.2) * size,
+		"halyard": Vector2(0, -0.7) * size,
+		"moor": Vector2(0, -1.5) * size,
+	}
+	if spec.jib > 0.0:
+		places["jib_p"] = Vector2(-0.67 * deck.half_width, -0.4 * size)
+		places["jib_s"] = Vector2(0.67 * deck.half_width, -0.4 * size)
+
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(1.4, 0.45, 3.6)
+	shape.size = Vector3(spec.beam * 0.93, deck.gunwale_y - deck.keel_y, spec.length * 0.95)
 	var hull := CollisionShape3D.new()
 	hull.name = "Hull"
 	hull.shape = shape
-	hull.position.y = -0.02
+	hull.position.y = (deck.gunwale_y + deck.keel_y) / 2.0
 	add_child(hull)
-	mass = HULL_MASS
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0, -0.2, 0)
-	inertia = Vector3(210, 160, 100)
+	center_of_mass = Vector3(0, -0.2 * spec.depth, 0)
+	hull_inertia = Vector3(0.132 * spec.length ** 2, 0.1 * spec.length ** 2, 0.404 * spec.beam ** 2) * spec.mass
+	mass = spec.mass
+	inertia = hull_inertia
 	can_sleep = false
 	linear_damp_mode = DAMP_MODE_REPLACE
 	linear_damp = 0.0
 	angular_damp_mode = DAMP_MODE_REPLACE
 	angular_damp = 0.0
+	clear_state()
 	var visuals := BoatVisuals.new()
 	visuals.name = "Visuals"
 	add_child(visuals)
-	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "sea_time", "rudder", "main_trim", "boom", "jib_trim", "jib_angle", "bilge", "aw_angle"]))
-	add_child(Sync.make("SyncSlow", 0.2, ["jib_side", "board", "moored", "bollard", "stations", "fish", "best", "sunk"]))
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "main_trim", "boom", "hoist", "jib_trim", "jib_angle", "bilge", "aw_angle"]))
+	add_child(Sync.make("SyncSlow", 0.2, ["jib_side", "board", "moored", "stations", "fire", "fire_at", "burnt", "sunk"]))
 
 
 func _enter_tree() -> void:
-	instance = self
+	id = fleet.size()
+	fleet.append(self)
+
+
+func _exit_tree() -> void:
+	fleet.erase(self)
 
 
 # Clients call this once their peer is open: the body becomes a puppet of net_pos and net_rot.
@@ -107,34 +125,40 @@ func _process(delta: float) -> void:
 		global_transform = global_transform.interpolate_with(target, 1.0 - exp(-12.0 * delta))
 
 
-# Host only: puts a fresh boat at the start of a run.
-func reset(at: Transform3D, tie_to: Vector3) -> void:
-	freeze = false
-	global_transform = at
-	# Reach the physics server now; from an input event it would first overwrite this with the old position.
-	force_update_transform()
-	linear_velocity = Vector3.ZERO
-	angular_velocity = Vector3.ZERO
+func clear_state() -> void:
 	rudder = 0.0
 	main_trim = deg_to_rad(40.0)
 	boom = 0.0
+	hoist = 0.0
+	hoist_target = 0.0
 	jib_side = 0
 	jib_trim = JIB_MAX
 	jib_angle = 0.0
 	board = 1.0
 	board_target = 1.0
 	bilge = 0.0
+	moored = false
+	lines = []
 	stations = {}
-	fish = []
-	best = []
 	axis = {}
 	knocked_at = {}
 	bailed_at = {}
-	fish_vel = {}
+	fire = 0.0
+	burnt = 0.0
 	sunk = false
 	sink_t = 0.0
-	bollard = tie_to
-	moored = true
+
+
+# Host only: puts a fresh boat at its berth at the start of a run.
+func reset(at: Transform3D) -> void:
+	freeze = false
+	global_transform = at
+	# Reach the physics server now; from an input event it would first overwrite this with the old position.
+	force_update_transform()
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	clear_state()
+	tie_up()
 
 
 func point_velocity(p: Vector3) -> Vector3:
@@ -147,134 +171,80 @@ func crew_point(local_pos: Vector3, h: float) -> Vector3:
 
 
 # The station a peer holds, or "".
-func station_of(id: int) -> String:
-	var held = stations.find_key(id)
+func station_of(peer: int) -> String:
+	var held = stations.find_key(peer)
 	return held if held else ""
 
 
-# The peer's player if it is standing on the boat, else null.
-func crew(id: int) -> Player:
-	for p: Player in get_tree().get_nodes_in_group("players"):
-		if p.name.to_int() == id and p.state == Player.ABOARD:
-			return p
-	return null
+# The peer's player if it is standing on this boat, else null.
+func crew(peer: int) -> Player:
+	var p: Player = Player.all.get(peer)
+	return p if p and p.state == Player.ABOARD and p.boat_id == id else null
 
 
-# The crew member behind the current RPC. Null off the host, so no peer can drive another's copy.
 func caller() -> Player:
-	if not multiplayer.is_server():
-		return null
-	var id := multiplayer.get_remote_sender_id()
-	return crew(id if id != 0 else multiplayer.get_unique_id())
+	var p := Player.caller(self)
+	return crew(p.peer) if p else null
 
 
-func bollard_in_reach() -> Vector3:
-	return World.instance.nearest_bollard(to_global(BOW_CLEAT), MOORING_REACH)
+# [cleat, tie, scope] for the bow and the stern, wherever the pier is in reach.
+func find_ties() -> Array:
+	var found := []
+	for z in [-0.9, 0.9]:
+		var cleat := Vector3(0, deck.gunwale_y, z * deck.half_length)
+		var tie := World.instance.nearest_tie(to_global(cleat), LINE_REACH)
+		if tie.is_finite():
+			found.append([cleat, tie, clampf(to_global(cleat).distance_to(tie), 1.0, 2.2) + 0.3])
+	return found
+
+
+func tie_up() -> void:
+	lines = find_ties()
+	moored = not lines.is_empty()
+
+
+# Lets go and shoves the boat off the pier, bow first, so it can gather way before it swings back in.
+func cast_off() -> void:
+	for l in lines:
+		var cleat := to_global(l[0])
+		var off: Vector3 = (cleat - l[1]) * Vector3(1, 0, 1)
+		apply_impulse(off.normalized() * mass * (SHOVE if l[0].z < 0.0 else SHOVE / 3.0), cleat - global_position)
+	lines = []
+	moored = false
 
 
 @rpc("any_peer", "call_local", "reliable")
 func req_station(station: String) -> void:
 	var p := caller()
-	if not p or not STATIONS.has(station) or STATIONS[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
+	if not p or not places.has(station) or places[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
 		return
-	var id := p.name.to_int()
-	if station == "board":
-		board_target = 1.0 - board_target
-	elif station == "moor":
-		var tie := bollard_in_reach()
-		if moored:
-			moored = false
-		elif tie.is_finite():
-			bollard = tie
-			moored = true
-	elif stations.get(station) == id:
-		release_station(station)
-	elif not stations.has(station) and station_of(id) == "":
-		stations[station] = id
+	match station:
+		"board":
+			board_target = 1.0 - board_target
+		"halyard":
+			hoist_target = 1.0 - hoist_target
+		"moor":
+			if moored:
+				cast_off()
+			else:
+				tie_up()
+		_:
+			if stations.get(station) == p.peer:
+				release_station(station)
+			elif not stations.has(station) and station_of(p.peer) == "":
+				stations[station] = p.peer
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func station_axis_in(station: String, v: float) -> void:
 	var p := caller()
-	if p and stations.get(station) == p.name.to_int():
+	if p and stations.get(station) == p.peer:
 		axis[station] = clampf(v, -1.0, 1.0)
 
 
 func release_station(station: String) -> void:
 	stations.erase(station)
 	axis.erase(station)
-
-
-# The fish a peer carries, or [].
-func carried_by(id: int) -> Array:
-	for f in fish:
-		if f[4] == id:
-			return f
-	return []
-
-
-@rpc("any_peer", "call_local", "reliable")
-func land_fish(species: int, kg: float) -> void:
-	var p := caller()
-	if not p or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
-		return
-	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
-	if fish.size() >= MAX_FISH:
-		var loose := fish.filter(func(f: Array) -> bool: return f[4] == 0)
-		if loose.is_empty():
-			return
-		fish.erase(loose.reduce(func(a: Array, f: Array) -> Array: return f if f[2] < a[2] else a))
-	fish.append([next_fish_id, species, kg, Vector3(p.pos.x * 0.6, Deck.FLOOR_Y, p.pos.z), 0])
-	next_fish_id += 1
-	if best.is_empty() or kg > best[1]:
-		best = [species, kg]
-
-
-@rpc("any_peer", "call_local", "reliable")
-func pick_fish(id: int) -> void:
-	var p := caller()
-	if not p or carried_by(p.name.to_int()):
-		return
-	for f in fish:
-		if f[0] == id and f[4] == 0 and p.pos.distance_to(f[3]) <= FISH_REACH:
-			f[4] = p.name.to_int()
-
-
-# Dropping one over the side throws it back.
-@rpc("any_peer", "call_local", "reliable")
-func drop_fish() -> void:
-	var p := caller()
-	var f := carried_by(p.name.to_int()) if p else []
-	if f:
-		f[3] = p.pos + Vector3.FORWARD.rotated(Vector3.UP, p.yaw) * 0.8
-		f[4] = 0
-		fish_vel.erase(f[0])
-
-
-# Loose fish slide with the deck and go over the edge. Carried fish are lost with their carrier.
-func step_fish(dt: float) -> void:
-	for i in range(fish.size() - 1, -1, -1):
-		var f: Array = fish[i]
-		if f[4] != 0:
-			var p := crew(f[4])
-			if p:
-				f[3] = p.pos
-			else:
-				fish.remove_at(i)
-			continue
-		var res := Deck.slide_step(Vector2(f[3].x, f[3].z), fish_vel.get(f[0], Vector2.ZERO), global_basis, dt)
-		f[3] = Vector3(res[0].x, Deck.FLOOR_Y, res[0].y)
-		fish_vel[f[0]] = res[1]
-		if not Deck.contains(f[3].x, f[3].z):
-			fish.remove_at(i)
-			fish_vel.erase(f[0])
-
-
-# Host only: a crew member who disconnects leaves their fish on deck.
-func release_fish(id: int) -> void:
-	var f := carried_by(id)
-	if f:
-		f[4] = 0
 
 
 # Host only: frees stations whose holder left or went overboard.
@@ -284,31 +254,44 @@ func drop_absent_crew() -> void:
 			release_station(station)
 
 
+# One bucket: over the fire if there is one, else out of the bilge.
 @rpc("any_peer", "call_local", "reliable")
 func bail() -> void:
 	var p := caller()
-	if not p or Sea.time - bailed_at.get(p.name, -INF) < 0.7:
+	if not p or Items.instance.held_kind(p.peer) != Items.BUCKET or Sea.time - bailed_at.get(p.peer, -INF) < 0.7:
 		return
-	bailed_at[p.name] = Sea.time
-	bilge = maxf(0.0, bilge - SCOOP)
+	bailed_at[p.peer] = Sea.time
+	if fire > 0.0:
+		fire = maxf(0.0, fire - DOUSE)
+	else:
+		bilge = maxf(0.0, bilge - SCOOP)
+
+
+func ignite(at: Vector3) -> void:
+	if fire == 0.0:
+		fire_at = at
+	fire = maxf(fire, 0.15)
 
 
 func _physics_process(dt: float) -> void:
 	if not is_multiplayer_authority() or freeze:
 		return
 	step_controls(dt)
-	step_fish(dt)
+	step_fire(dt)
 	step_loads()
-	Hydro.step(self, dt)
+	hydro.step(self, dt)
 	step_lines()
-	foil(Vector3(0, -0.7, -0.35), 0.0, 0.03 + 0.27 * board)
-	foil(RUDDER_AT, rudder, 0.1)
+	foil(Vector3(0, -0.7, -0.35) * size, 0.0, (0.03 + 0.27 * board) * size * size)
+	foil(rudder_at(), rudder, 0.1 * size * size)
 	step_sails(dt)
 	step_mooring()
 	step_sinking(dt)
 	net_pos = global_position
 	net_rot = global_basis.get_rotation_quaternion()
-	sea_time = Sea.time
+
+
+func rudder_at() -> Vector3:
+	return Vector3(0, -0.5, 1.95) * size
 
 
 func step_controls(dt: float) -> void:
@@ -316,7 +299,7 @@ func step_controls(dt: float) -> void:
 		# A real tiller: pushed to starboard, the boat turns to port.
 		rudder = clampf(rudder - axis.get("tiller", 0.0) * deg_to_rad(50) * dt, -MAX_RUDDER, MAX_RUDDER)
 	else:
-		var flow := water_flow(to_global(RUDDER_AT))
+		var flow := water_flow(to_global(rudder_at()))
 		if flow.length() > 0.1:
 			rudder = move_toward(rudder, clampf(Rig.flag_angle(flow), -MAX_RUDDER, MAX_RUDDER), deg_to_rad(90) * dt)
 
@@ -327,6 +310,7 @@ func step_controls(dt: float) -> void:
 	step_jib_sheet(axis.get("jib_s", 0.0), 1, dt)
 
 	board = move_toward(board, board_target, dt)
+	hoist = move_toward(hoist, hoist_target, dt / HOIST_TIME)
 
 
 func step_jib_sheet(a: float, side: int, dt: float) -> void:
@@ -340,21 +324,35 @@ func step_jib_sheet(a: float, side: int, dt: float) -> void:
 			jib_side = 0
 
 
+# Fire eats the hull. Past a third burnt, it leaks faster than anyone can bail.
+func step_fire(dt: float) -> void:
+	if bilge > 0.5 * hydro.max_bilge:
+		fire = 0.0
+	if fire > 0.0:
+		fire = minf(1.0, fire + FIRE_GROWTH * dt)
+		burnt = minf(1.0, burnt + fire * BURN_RATE * dt)
+	bilge = minf(bilge + maxf(0.0, burnt - 0.33) * hydro.max_bilge / 20.0 * dt, hydro.max_bilge)
+
+
 # [world_point, mass] of everything aboard.
 func gather_loads() -> Array:
 	var loads := []
 	var crew_points := {}
-	for p: Player in get_tree().get_nodes_in_group("players"):
-		if p.state != Player.ABOARD and p.state != Player.CLIMB:
+	for p: Player in Player.all.values():
+		if not p.is_on_boat() or p.boat_id != id:
 			continue
-		var id := p.name.to_int()
-		var low := p.crouch or p.state == Player.CLIMB or station_of(id) != ""
-		crew_points[id] = crew_point(p.pos, 0.45 if low else 0.9)
-		loads.append([crew_points[id], Player.MASS])
-	for f in fish:
-		loads.append([crew_points.get(f[4], crew_point(f[3], 0.1)), f[2]])
+		var low := p.crouch or p.state == Player.CLIMB or station_of(p.peer) != ""
+		crew_points[p.peer] = crew_point(p.pos, 0.45 if low else 0.9)
+		loads.append([crew_points[p.peer], Player.MASS])
+	if Items.instance:
+		for it: Dictionary in Items.instance.all.values():
+			if crew_points.has(it.holder):
+				loads.append([crew_points[it.holder], it.kg])
+			elif it.holder == 0 and it.boat == id:
+				loads.append([crew_point(it.pos, 0.1), it.kg])
 	# Bilge water runs to the low side.
-	var low_side := Vector3(clampf(-global_basis.x.y * 3.0, -0.6, 0.6), -0.05, clampf(-global_basis.z.y * 4.0, -1.2, 1.2))
+	var reach := Vector2(0.8 * deck.half_width, 0.63 * deck.half_length)
+	var low_side := Vector3(clampf(-global_basis.x.y * 3.0 * size, -reach.x, reach.x), deck.floor_y + 0.1, clampf(-global_basis.z.y * 4.0 * size, -reach.y, reach.y))
 	loads.append([to_global(low_side), bilge])
 	for e in extra_loads:
 		loads.append([to_global(e[0]), e[1]])
@@ -362,17 +360,25 @@ func gather_loads() -> Array:
 
 
 func step_loads() -> void:
-	var total := HULL_MASS
+	var total: float = spec.mass
+	var spin := hull_inertia
 	var com := to_global(center_of_mass)
+	var inv := global_basis.inverse()
 	for l in gather_loads():
+		var arm: Vector3 = l[0] - com
+		var r := inv * arm
+		r *= r
 		total += l[1]
-		apply_torque((l[0] - com).cross(Vector3.DOWN * l[1] * 9.8))
+		spin += Vector3(r.y + r.z, r.x + r.z, r.x + r.y) * l[1]
+		apply_torque(arm.cross(Vector3.DOWN * l[1] * 9.8))
 	mass = total
+	inertia = spin
 
 
+# Fishing lines pull on the boat through the angler.
 func step_lines() -> void:
-	for p: Player in get_tree().get_nodes_in_group("players"):
-		if p.state == Player.ABOARD and p.tension > 0.0 and p.bobber.is_finite():
+	for p: Player in Player.all.values():
+		if crew(p.peer) and p.tension > 0.0 and p.bobber.is_finite():
 			var rod := crew_point(p.pos, 1.2)
 			apply_force((p.bobber - rod).normalized() * clampf(p.tension, 0.0, 1500.0), rod - global_position)
 
@@ -391,26 +397,28 @@ func foil(local_pt: Vector3, chord: float, area: float) -> void:
 
 
 # Applies the sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
-func sail(pivot: Vector3, ce_height: float, ce_dist: float, angle: float, area: float) -> Vector3:
-	var p := to_global(pivot + Vector3(sin(angle) * ce_dist, ce_height, cos(angle) * ce_dist))
+func sail(pivot_z: float, ce_height: float, ce_dist: float, angle: float, area: float) -> Vector3:
+	var p := to_global(Vector3(sin(angle) * ce_dist, ce_height, pivot_z + cos(angle) * ce_dist))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
 	apply_force(global_basis * Rig.plate_force(flow, angle, area, 1.225, Rig.SAIL), p - global_position)
 	return flow
 
 
 func step_sails(dt: float) -> void:
-	# Sails are down while moored, or the boat sails around its own bollard and capsizes.
-	var hoisted := 0.0 if moored else 1.0
-	var flow := sail(Vector3(0, 0, -0.7), 2.3, 0.85, boom, 6.0 * hoisted)
+	var cloth := hoist * (1.0 - burnt)
+	var flow := sail(-0.7 * size, 0.46 * spec.mast, 0.85 * size, boom, spec.main * cloth)
 	aw_angle = Rig.flag_angle(flow)
 	var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
 	var prev_boom := boom
 	var push := absf(aw_angle) * signf(boom) if absf(aw_angle) > BY_THE_LEE and boom != 0.0 else aw_angle
-	boom = move_toward(boom, clampf(push, -main_trim, main_trim) * hoisted, swing)
-	if absf(boom - prev_boom) / dt > deg_to_rad(120):
+	# With the sail down the boom is stowed amidships.
+	boom = move_toward(boom, clampf(push, -main_trim, main_trim) if hoist > 0.0 else 0.0, swing)
+	if absf(boom - prev_boom) / dt > deg_to_rad(120) and spec.boom - deck.floor_y < HEAD_HEIGHT:
 		knock_crew(prev_boom)
 
-	flow = sail(Vector3(0, 0, -1.85), 1.7, 0.6, jib_angle, 2.0 * hoisted)
+	if spec.jib == 0.0:
+		return
+	flow = sail(-1.85 * size, 0.34 * spec.mast, 0.6 * size, jib_angle, spec.jib * cloth)
 	swing = SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
 	var target := Rig.flag_angle(flow)
 	if jib_side > 0:
@@ -422,31 +430,33 @@ func step_sails(dt: float) -> void:
 
 # Throws standing crew caught by the boom as it swept from one angle to the current one.
 func knock_crew(from: float) -> void:
-	for p: Player in get_tree().get_nodes_in_group("players"):
-		var id := p.name.to_int()
-		if p.state != Player.ABOARD or p.crouch or station_of(id) != "" or Sea.time - knocked_at.get(p.name, -INF) < 1.5:
+	for p: Player in Player.all.values():
+		if not crew(p.peer) or p.crouch or station_of(p.peer) != "" or Sea.time - knocked_at.get(p.peer, -INF) < 1.5:
 			continue
-		var rel := Vector2(p.pos.x, p.pos.z + 0.7)
+		var rel := Vector2(p.pos.x, p.pos.z + 0.7 * size)
 		var ang := atan2(rel.x, rel.y)
-		if rel.length() > 0.3 and rel.length() < 2.2 and ang >= minf(from, boom) and ang <= maxf(from, boom):
-			knocked_at[p.name] = Sea.time
-			p.knock.rpc_id(id, Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
+		if rel.length() > 0.3 and rel.length() < 2.2 * size and ang >= minf(from, boom) and ang <= maxf(from, boom):
+			knocked_at[p.peer] = Sea.time
+			p.knock.rpc_id(p.peer, Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
 
 
 func step_mooring() -> void:
-	if not moored:
-		return
-	var cleat := to_global(BOW_CLEAT)
-	var d := bollard - cleat
-	var stretch := d.length() - MOORING_SCOPE
-	if stretch > 0.0:
-		var n := d.normalized()
-		apply_force(n * (2000.0 * stretch - 400.0 * point_velocity(cleat).dot(n)), cleat - global_position)
+	for l in lines:
+		var cleat := to_global(l[0])
+		var d: Vector3 = l[1] - cleat
+		var stretch: float = d.length() - l[2]
+		if stretch > 0.0:
+			var n := d.normalized()
+			apply_force(n * mass * (18.0 * stretch - 3.6 * point_velocity(cleat).dot(n)), cleat - global_position)
 
 
 func step_sinking(dt: float) -> void:
 	var under: bool = global_position.y < Sea.height(global_position.x, global_position.z) - 1.5
-	sink_t = sink_t + dt if under else 0.0
-	sunk = sunk or sink_t > 3.0
+	sink_t = sink_t + dt if under or bilge >= hydro.max_bilge else 0.0
+	if sink_t > 3.0 and not sunk:
+		sunk = true
+		# The lines part, or they would hold the wreck up.
+		moored = false
+		lines = []
 	if sunk and global_position.y < -30.0:
 		freeze = true

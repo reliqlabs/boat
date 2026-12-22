@@ -14,6 +14,7 @@ func _ready() -> void:
 	test_deck()
 	test_sea()
 	test_world()
+	test_day()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -31,9 +32,10 @@ func test_rig() -> void:
 
 
 func test_deck() -> void:
-	check(Deck.contains(0, 0), "deck centre is aboard")
-	check(not Deck.contains(0.8, 0), "past the gunwale is overboard")
-	check(not Deck.contains(0, -2.0), "past the bow is overboard")
+	var deck := Deck.new(3.8, 1.5, 1.0)
+	check(deck.contains(0, 0), "deck centre is aboard")
+	check(not deck.contains(0.8, 0), "past the gunwale is overboard")
+	check(not deck.contains(0, -2.0), "past the bow is overboard")
 	check(slide_distance(30.0) > 0.5, "things slide at 30 degrees")
 	check(slide_distance(10.0) == 0.0, "things stay put at 10 degrees")
 
@@ -76,5 +78,17 @@ func test_world() -> void:
 	var mid: Vector2 = (first.pier_start + first.pier_end) / 2.0
 	check(a.ground_height(mid.x, mid.y) >= 1.0, "pier is walkable")
 	check(a.ground_height(99999, 99999) == -100.0, "no ground in open sea")
+	var dock := a.dock_point(20.0, 0.0)
+	check(a.ground_height(dock.x, dock.z) == dock.y, "the starting dock is walkable where players spawn")
+	for berth: Array in Fleet.BERTHS:
+		var spec: Dictionary = Fleet.KINDS[berth[0]]
+		var at := a.berth(berth[1], berth[2], spec.beam)
+		check(a.ground_height(at.origin.x, at.origin.z) < -0.25 * spec.depth, "the %s floats at its berth" % spec.name)
+		check(a.nearest_tie(at.origin, 4.0).is_finite(), "the %s can tie up at its berth" % spec.name)
 	a.free()
 	b.free()
+
+
+func test_day() -> void:
+	check(DayCycle.sun_height(12.0) > 0.8 and DayCycle.sun_height(0.0) < -0.8, "sun is up at noon and down at midnight")
+	check(absf(DayCycle.sun_height(6.0)) < 0.01 and absf(DayCycle.sun_height(18.0)) < 0.01, "sun crosses the horizon at 6 and 18")
