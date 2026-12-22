@@ -3,11 +3,13 @@ config_version=5
 [application]
 
 config/name="Boat"
+run/main_scene="res://scenes/menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [autoload]
 
 Sea="*res://scripts/sea.gd"
+Net="*res://scripts/net.gd"
 
 [display]
 

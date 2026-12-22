@@ -13,7 +13,11 @@ static var instance: Boat
 
 var net_pos := Vector3.ZERO
 var net_rot := Quaternion.IDENTITY
-var sea_time := 0.0
+var sea_time := 0.0:
+	set(value):
+		sea_time = value
+		if not is_multiplayer_authority() and absf(Sea.time - value) > 0.25:
+			Sea.time = value
 var rudder := 0.0  # blade angle, rad
 var main_trim := deg_to_rad(40.0)  # sheet limit
 var boom := 0.0
@@ -54,10 +58,54 @@ func _init() -> void:
 	linear_damp = 0.0
 	angular_damp_mode = DAMP_MODE_REPLACE
 	angular_damp = 0.0
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "sea_time", "rudder", "main_trim", "boom", "jib_trim", "jib_angle", "bilge", "aw_angle"]))
+	add_child(Sync.make("SyncSlow", 0.2, ["jib_side", "board", "moored", "bollard", "stations", "fish", "best", "sunk"]))
 
 
 func _enter_tree() -> void:
 	instance = self
+
+
+# Clients call this once their peer is open: the body becomes a puppet of net_pos and net_rot.
+func follow_host() -> void:
+	freeze_mode = FREEZE_MODE_KINEMATIC
+	freeze = true
+
+
+# shortcut: no physics interpolation, enable it and read get_global_transform_interpolated() if motion judders above 60 fps
+func _process(delta: float) -> void:
+	if is_multiplayer_authority():
+		return
+	var target := Transform3D(Basis(net_rot), net_pos)
+	if global_position.distance_to(net_pos) > 10.0:
+		global_transform = target
+	else:
+		global_transform = global_transform.interpolate_with(target, 1.0 - exp(-12.0 * delta))
+
+
+# Host only: puts a fresh boat at the start of a run.
+func reset(at: Transform3D, tie_to: Vector3) -> void:
+	freeze = false
+	global_transform = at
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	rudder = 0.0
+	main_trim = deg_to_rad(40.0)
+	boom = 0.0
+	jib_side = 0
+	jib_trim = JIB_MAX
+	jib_angle = 0.0
+	board = 1.0
+	board_target = 1.0
+	bilge = 0.0
+	stations = {}
+	fish = []
+	best = []
+	axis = {}
+	sunk = false
+	sink_t = 0.0
+	bollard = tie_to
+	moored = true
 
 
 func point_velocity(p: Vector3) -> Vector3:
