@@ -428,7 +428,7 @@ func test_fish_can_be_caught() -> void:
 	Input.flush_buffered_events()
 	for place: String in ["dock", "boat"]:
 		player.respawn()
-		player.pos = world.dock_point(34.0, 0.0)
+		player.pos = world.dock_point(42.0, 0.0)
 		if place == "boat":
 			player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 0.2))
 			player.yaw = PI / 2.0 if boat.to_local(world.dock_point(berth[2], 0.0)).x > 0.0 else -PI / 2.0

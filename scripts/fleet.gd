@@ -47,9 +47,10 @@ const KINDS := [
 	},
 ]
 
-# [kind, side of the dock, metres out from the shoreline], smallest boats nearest the beach
+# [kind, side of the dock, metres out from the shoreline], smallest boats nearest the beach.
+# The room between them lets a boat with the wind astern turn out before she runs into the next.
 const BERTHS := [
-	[PRAM, -1.0, 13.2], [DINGHY, -1.0, 18.3], [SCHOONER, -1.0, 27.2],
-	[PRAM, 1.0, 13.2], [DINGHY, 1.0, 18.3], [KETCH, 1.0, 25.5],
+	[PRAM, -1.0, 13.2], [DINGHY, -1.0, 21.5], [SCHOONER, -1.0, 35.5],
+	[PRAM, 1.0, 13.2], [DINGHY, 1.0, 21.5], [KETCH, 1.0, 34.0],
 ]
 const DOCK_GEAR := [Items.ROD, Items.ROD, Items.BUCKET, Items.BUCKET]
