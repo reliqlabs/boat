@@ -44,7 +44,8 @@ func draw(shown: PackedFloat32Array) -> void:
 	var eye := get_viewport().get_camera_3d()
 	var away := eye.global_position.distance_to(global_position) if eye else 0.0
 	visible = away < FAR
-	if not visible:
+	# Nobody can tell a far rope that moves less often.
+	if not visible or (away > 40.0 and (Engine.get_process_frames() + boat.id) % 4):
 		return
 	# Never much thinner than a pixel, or it breaks up into dots.
 	thick = maxf(0.02 + 0.005 * boat.size, away * 0.0011)

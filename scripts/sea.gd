@@ -29,6 +29,13 @@ var waves_enabled := true
 var harbour := Vector2.INF  # centre of the starting dock, set by World
 var prevailing := 0.0  # rad, direction the air moves toward, in the XZ plane
 var waves: Array[Array] = []  # [dir: Vector2, k: float, omega: float, amp: float, phase: float]
+# The same by column, for heights(); _turns is how far each wave has turned by now, rad.
+var _dirs := PackedVector2Array()
+var _ks := PackedFloat64Array()
+var _amps := PackedFloat64Array()
+var _phases := PackedFloat64Array()
+var _turns := PackedFloat64Array()
+var _one := PackedVector2Array([Vector2.ZERO])
 
 var n_speed := FastNoiseLite.new()
 var n_dir := FastNoiseLite.new()
@@ -61,9 +68,15 @@ func configure(new_seed: int) -> void:
 		noise.fractal_octaves = 2
 	_scale = -1.0
 	waves.clear()
+	for list in [_dirs, _ks, _amps, _phases]:
+		list.clear()
 	for row in WAVE_TABLE:
 		var k: float = TAU / row[1]
 		waves.append([Vector2.from_angle(prevailing + deg_to_rad(row[0])), k, sqrt(9.8 * k), row[2], rng.randf() * TAU])
+		_dirs.append(waves[-1][0])
+		_ks.append(k)
+		_amps.append(waves[-1][3])
+		_phases.append(waves[-1][4])
 
 
 # How bad the weather is: 0 is fair. Cloud comes first, then rain, and near 1 there is lightning.
@@ -101,6 +114,9 @@ func wave_scale() -> float:
 		_scale = clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES)
 		swell_now = SWELL_SIZE * smoothstep(0.35, 1.0, storm())
 		topples_at = lerpf(0.95, 0.55, storm())
+		_turns.resize(waves.size())
+		for i in waves.size():
+			_turns[i] = waves[i][2] * time
 	return _scale
 
 
@@ -129,20 +145,34 @@ func current(p: Vector3) -> Vector3:
 
 
 func height(x: float, z: float) -> float:
+	_one[0] = Vector2(x, z)
+	return heights(_one, 0.0)[0]
+
+
+# At many points at once, none of them further than reach from the first. Hulls ask for hundreds every tick.
+func heights(spots: PackedVector2Array, reach: float) -> PackedFloat64Array:
+	var out := PackedFloat64Array()
+	out.resize(spots.size())
 	if not waves_enabled:
-		return 0.0
-	var at := Vector2(x, z)
-	var sum := 0.0
-	for w in waves:
-		var dir: Vector2 = w[0]
-		sum += w[3] * sin(w[1] * dir.dot(at) - w[2] * time + w[4])
+		return out
+	var scale := wave_scale()
 	var world := World.instance
-	var shoal := world.shoaling(at) if world else 1.0
-	var open := shelter(at)
-	sum *= wave_scale()
-	if swell_now > 0.0:
-		sum += swell_now * open * swell(at).x
-	return open * shoal * sum
+	var bed := world.bed_near(spots[0], reach) if world else null
+	var open := shelter(spots[0])
+	var off := spots[0].distance_to(harbour)
+	var mixed := off + reach > HARBOUR.x and off - reach < HARBOUR.y
+	for n in spots.size():
+		var at := spots[n]
+		var sum := 0.0
+		for i in _ks.size():
+			sum += _amps[i] * sin(_ks[i] * _dirs[i].dot(at) - _turns[i] + _phases[i])
+		if mixed:
+			open = shelter(at)
+		sum *= scale
+		if swell_now > 0.0:
+			sum += swell_now * open * swell(at).x
+		out[n] = open * (bed.shoaling(at) if bed else 1.0) * sum
+	return out
 
 
 func covers(p: Vector3) -> bool:

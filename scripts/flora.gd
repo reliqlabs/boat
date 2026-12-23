@@ -40,29 +40,30 @@ static func plant(world: World, isl: Dictionary, plant_seed: int) -> void:
 # Puts copies wherever the ground lies between low and high, in a ring given in island radii. Anything
 # with a reach is kept short enough to stay under water.
 static func scatter(world: World, isl: Dictionary, rng: RandomNumberGenerator, mesh: Mesh, tries: int, ring: Vector2, low: float, high: float, seen_from: float, reach := 0.0) -> MultiMesh:
-	var spots: Array[Transform3D] = []
+	var pos: Vector2 = isl.pos
+	var r: float = isl.r
+	var cell: float = isl.cell
+	var across: int = isl.across
+	var grid: PackedFloat32Array = isl.grid
+	var tops: PackedFloat32Array = isl.tops
+	var list := PackedFloat32Array()
+	list.resize(tries * World.COPY)
+	var count := 0
 	for i in tries:
-		var at: Vector2 = isl.pos + Vector2.from_angle(rng.randf() * TAU) * sqrt(lerpf(ring.x * ring.x, ring.y * ring.y, rng.randf())) * isl.r
+		var at := pos + Vector2.from_angle(rng.randf() * TAU) * sqrt(lerpf(ring.x * ring.x, ring.y * ring.y, rng.randf())) * r
 		var size := rng.randf_range(0.65, 1.35)
 		var turn := rng.randf() * TAU
-		var ground := world.ground_height(at.x, at.y)
+		var ground := World.land_height(pos, cell, across, grid, tops, at.x, at.y)
 		if reach > 0.0:
 			size = minf(size, (-ground - 0.6) / reach)
-		if ground > low and ground < high:
-			spots.append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), Vector3(at.x, ground - 0.05, at.y)))
-	var multi := MultiMesh.new()
-	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.use_colors = true
-	multi.mesh = mesh
-	multi.instance_count = spots.size()
-	for i in spots.size():
-		multi.set_instance_transform(i, spots[i])
-		multi.set_instance_color(i, Color.WHITE)
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = multi
-	node.visibility_range_end = seen_from + isl.r
-	world.add_child(node)
-	return multi
+		# Nothing grows up through a pier.
+		if ground > low and ground < high and (ground > World.PIER_TOP or not World.on_pier(isl, at)):
+			World.put_copy(list, count, Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), Vector3(at.x, ground - 0.05, at.y)), Color.WHITE)
+			count += 1
+	list.resize(count * World.COPY)
+	var node := world.add_copies(mesh, list)
+	node.visibility_range_end = seen_from + r
+	return node.multimesh
 
 
 static func material(grass: bool, height: float, submerged := false) -> ShaderMaterial:
