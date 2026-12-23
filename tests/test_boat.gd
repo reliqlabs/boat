@@ -26,6 +26,7 @@ func _ready() -> void:
 	await fire_sinks_the_boat()
 	await jumping_rocks_small_boats()
 	await crew_to_windward_flattens_every_rig()
+	await a_crash_pitches_a_crowded_pram()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -174,7 +175,8 @@ func sails_raised_at_the_mooring_capsize() -> void:
 		if hoist == 0.0:
 			check(roll_deg() < 5.0 and boat.bilge == 0.0, "sails down, the moored boat lies quiet, roll %.1f" % roll_deg())
 		else:
-			check(capsized() or boat.sunk, "sails up in a blow, the moored boat goes over, roll %.1f bilge %.0f" % [roll_deg(), boat.bilge])
+			# Its lines may hold it on its side, full of water, short of turning turtle.
+			check(roll_deg() > 60.0 or boat.sunk, "sails up in a blow, the moored boat goes over, roll %.1f bilge %.0f" % [roll_deg(), boat.bilge])
 
 
 func fire_sinks_the_boat() -> void:
@@ -230,3 +232,27 @@ func crew_to_windward_flattens_every_rig() -> void:
 			check(not boat.sunk, "the %s stays up in force 4" % boat.spec.name)
 		check(heel[0] > 1.0 and heel[1] < heel[0] - 1.0, "%s: heel %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])
 		print("%s heel in 6 m/s: %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])
+
+
+# Stopped dead at the keel, a hull with people standing in it goes over its bow; an empty one does not.
+func a_crash_pitches_a_crowded_pram() -> void:
+	for heads in [0, 2]:
+		launch(Vector3.ZERO, Fleet.PRAM)
+		await run(1.0)
+		for i in heads:
+			boat.extra_loads.append([Vector3(0.0, 0.9, 0.2 * i), CREW])
+		var wall := StaticBody3D.new()
+		var shape := CollisionShape3D.new()
+		shape.shape = BoxShape3D.new()
+		shape.shape.size = Vector3(6.0, 1.0, 1.0)
+		wall.add_child(shape)
+		wall.position = Vector3(0.0, boat.global_position.y + boat.deck.keel_y - 0.44, -3.0)
+		add_child(wall)
+		boat.linear_velocity = Vector3(0.0, 0.0, -8.0)
+		boat.was = boat.linear_velocity
+		var over := [0.0]
+		await run(2.0, func() -> bool:
+			over[0] = maxf(over[0], rad_to_deg(boat.global_basis.y.angle_to(Vector3.UP)))
+			return false)
+		check(over[0] > 60.0 if heads else over[0] < 45.0, "%d aboard, the crash tips it %.0f degrees" % [heads, over[0]])
+		wall.free()

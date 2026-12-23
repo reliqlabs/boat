@@ -14,6 +14,8 @@ const PIER_BOTTOM := -3.0
 const SECTION := 2.0  # m of pier that burns and falls as one
 const BLOCK := 2.0  # m, of land
 const STEP := 0.25  # m, blocks stand at multiples of this
+const DEEPEST := -4.0  # m, blocks below this only hold up wrecks
+const BED_DROP := 0.8  # m the smooth deep bed lies under them
 const LAND_REACH := 1.35  # radii out to which the land is blocks; beyond, only the sea bed is left
 const SAND := Color(0.76, 0.68, 0.47)
 const GRASS := Color(0.31, 0.43, 0.24)
@@ -113,21 +115,55 @@ func build_land(isl: Dictionary) -> void:
 		for x in range(first.x, last.x + 1):
 			sea_beds[Vector2i(x, z)] = isl
 
-	# Hulls ground on this smooth version of the land.
+	# The deep bed only; nearer the shore hulls hit the blocks themselves.
 	var faces := PackedVector3Array()
 	for j in GRID - 1:
 		for i in GRID - 1:
 			for o in [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]:
-				faces.append(Vector3((i + o[0]) * cell, grid[(j + o[1]) * GRID + i + o[0]], (j + o[1]) * cell))
+				faces.append(Vector3((i + o[0]) * cell, grid[(j + o[1]) * GRID + i + o[0]] - BED_DROP, (j + o[1]) * cell))
+	add_ground(faces, Vector3(corner.x, 0, corner.y))
+	stack_blocks(isl)
+	add_ground(steps(isl), Vector3(isl.pos.x, 0, isl.pos.y))
+
+
+func add_ground(faces: PackedVector3Array, at: Vector3) -> void:
 	var trimesh := ConcavePolygonShape3D.new()
 	trimesh.set_faces(faces)
 	var shape := CollisionShape3D.new()
 	shape.shape = trimesh
 	var body := StaticBody3D.new()
-	body.position = Vector3(corner.x, 0, corner.y)
+	body.position = at
 	body.add_child(shape)
 	add_child(body)
-	stack_blocks(isl)
+
+
+# The tops of the land blocks and the walls between them, so that a bow catches on a step it can be seen to hit.
+func steps(isl: Dictionary) -> PackedVector3Array:
+	var faces := PackedVector3Array()
+	var across: int = isl.across
+	var tops: PackedFloat32Array = isl.tops
+	for j in range(1, across - 1):
+		for i in range(1, across - 1):
+			var at := j * across + i
+			var top := tops[at]
+			if top < DEEPEST:
+				continue
+			var x := (i - across / 2.0) * BLOCK
+			var z := (j - across / 2.0) * BLOCK
+			var a := Vector3(x, top, z)
+			var b := Vector3(x + BLOCK, top, z)
+			var c := Vector3(x + BLOCK, top, z + BLOCK)
+			var d := Vector3(x, top, z + BLOCK)
+			faces.append_array([a, b, c, a, c, d])
+			for wall: Array in [[at + 1, b, c], [at - 1, d, a], [at + across, c, d], [at - across, a, b]]:
+				var fall := (top - tops[wall[0]]) * Vector3.DOWN
+				if fall.y < 0.0:
+					faces.append_array(wall_faces(wall[1], wall[2], fall))
+	return faces
+
+
+func wall_faces(from: Vector3, to: Vector3, fall: Vector3) -> Array[Vector3]:
+	return [from, from + fall, to + fall, from, to + fall, to]
 
 
 # What people see and walk on: square columns of sand, turf and rock.

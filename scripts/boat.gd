@@ -65,6 +65,7 @@ var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
 var knocked_at := {}  # peer id -> Sea.time
 var way := Vector3.ZERO  # its velocity a moment ago
+var was := Vector3.ZERO  # and one tick ago
 var bailed_at := {}  # peer id -> Sea.time
 
 
@@ -181,6 +182,7 @@ func reset(at: Transform3D) -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	way = Vector3.ZERO
+	was = Vector3.ZERO
 	clear_state()
 	tie_up()
 
@@ -340,7 +342,7 @@ func _physics_process(dt: float) -> void:
 		return
 	step_controls(dt)
 	step_fire(dt)
-	step_loads()
+	step_loads(dt)
 	hydro.step(self, dt)
 	step_lines()
 	foil(Vector3(0, -0.7 * size, spec.board), 0.0, (0.03 + 0.27 * board) * size * size)
@@ -434,7 +436,10 @@ func gather_loads() -> Array:
 	return loads
 
 
-func step_loads() -> void:
+# Every load pulls at the hull from where it is: down, and on ahead when the boat is stopped under it.
+func step_loads(dt: float) -> void:
+	var pull := Vector3.DOWN * 9.8 - (linear_velocity - was) / dt
+	was = linear_velocity
 	var total: float = spec.mass
 	var spin := hull_inertia
 	var com := to_global(center_of_mass)
@@ -445,7 +450,7 @@ func step_loads() -> void:
 		r *= r
 		total += l[1]
 		spin += Vector3(r.y + r.z, r.x + r.z, r.x + r.y) * l[1]
-		apply_torque(arm.cross(Vector3.DOWN * l[1] * 9.8))
+		apply_torque(arm.cross(pull * l[1]))
 	mass = total
 	inertia = spin
 
