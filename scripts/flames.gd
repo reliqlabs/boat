@@ -34,7 +34,6 @@ func _init(tongue_count: int, puff_count: int, glow_range: float) -> void:
 	set_up(smoke, puff_count, SMOKE_LIFE, 1.0, soot, fade)
 	smoke.mesh = puff()
 	smoke.mesh.surface_set_material(0, soot)
-	smoke.draw_order = CPUParticles3D.DRAW_ORDER_VIEW_DEPTH
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.spread = 5.0
 	smoke.initial_velocity_min = SMOKE_RISE * 0.85
