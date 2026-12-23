@@ -21,6 +21,8 @@ const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
 const BAIL_COOLDOWN := 0.8
 const HAIL_RANGE := 40.0
+const SAY_MAX := 120
+const SAY_TIME := 8.0  # s it can be read
 const TUMBLE := 4.0  # m/s
 const GET_UP := 0.5
 
@@ -46,6 +48,9 @@ var hooked := -1  # species
 var hooked_kg := 0.0
 var run_time := -1.0  # seconds into a run, negative at rest
 var display_name := ""
+var said := ""
+var said_t := 0.0
+var said_count := 0
 
 var peer := 0
 var boat: Boat:
@@ -127,6 +132,9 @@ func build_body() -> void:
 func _ready() -> void:
 	build_body()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.width = 400.0
 	add_child(label)
 	if calls.is_empty():
 		for i in 3:
@@ -205,6 +213,7 @@ func heading() -> float:
 
 
 func _process(delta: float) -> void:
+	said_t = maxf(0.0, said_t - delta)
 	if body.stocky != stocky:
 		build_body()
 	# Smooth remote players, but not across a change of coordinate frame.
@@ -243,7 +252,7 @@ func _process(delta: float) -> void:
 		return
 	body.visible = state != DEAD
 	label.position.y = body.tall - body.sink + 0.3
-	label.text = display_name
+	label.text = "%s\n%s" % [said, display_name] if said_t > 0.0 else display_name
 
 
 func tumble_view(delta: float) -> void:
@@ -429,6 +438,13 @@ func ahoy(index: int) -> void:
 	voice.stream = calls[index]
 	voice.pitch_scale = 0.92 + (hash(peer) % 13) * 0.01 + index * 0.02
 	voice.play()
+
+
+@rpc("authority", "call_local", "reliable")
+func speak(text: String) -> void:
+	said = text.strip_edges().replace("\n", " ").left(SAY_MAX)
+	said_t = SAY_TIME
+	said_count += 1
 
 
 func interact() -> void:

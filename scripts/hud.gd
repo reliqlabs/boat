@@ -1,6 +1,6 @@
 class_name HUD extends CanvasLayer
 
-const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\nr  reef, at a halyard\ng  hold, throw\nq  put down\nclick  use, point\nesc  menu"
+const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\nr  reef, at a halyard\ng  hold, throw\nq  put down\nclick  use, point\nt  say\nesc  menu"
 const HOW_TO := {
 	Items.BUCKET: "click to bail. puts out fires.",
 	Items.LANTERN: "flammable.",
@@ -16,6 +16,8 @@ var tension := ProgressBar.new()
 var info := Label.new()
 var keys := Label.new()
 var status := Label.new()
+var talk := Label.new()
+var chat := LineEdit.new()
 var panel := PanelContainer.new()
 var body_button: Button
 
@@ -43,6 +45,20 @@ func _ready() -> void:
 	keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	keys.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 8)
 	add_child(keys)
+	add_label(talk, 0.7, 13)
+	talk.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	chat.max_length = Player.SAY_MAX
+	chat.anchor_left = 0.3
+	chat.anchor_right = 0.7
+	chat.anchor_top = 0.72
+	chat.visible = false
+	chat.text_submitted.connect(func(text: String) -> void:
+		if text.strip_edges():
+			Player.mine.speak.rpc(text))
+	chat.editing_toggled.connect(func(on: bool) -> void:
+		if not on:
+			set_chat(false))
+	add_child(chat)
 	tension.max_value = Fishing.LINE_LIMIT
 	tension.show_percentage = false
 	tension.anchor_left = 0.35
@@ -101,9 +117,20 @@ func toggle_pause() -> void:
 		Player.mine.paused = panel.visible
 
 
+func set_chat(open: bool) -> void:
+	chat.visible = open
+	Player.mine.paused = open
+	if open:
+		chat.clear()
+		chat.edit()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		toggle_pause()
+	elif event.is_pressed() and event.physical_keycode == KEY_T and Player.mine and not Player.mine.paused:
+		set_chat(true)
+		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
@@ -125,6 +152,7 @@ func _process(_delta: float) -> void:
 	tension.modulate = Color(1.0, 0.35, 0.25) if p.tension > 0.75 * Fishing.LINE_LIMIT else Color.WHITE
 	status.text = status_text(p)
 	info.text = info_text(p)
+	talk.text = talk_text(p)
 	var eye := p.camera.global_position
 	if p.state == Player.DEAD:
 		tint.color = Color.BLACK
@@ -144,6 +172,13 @@ func status_text(p: Player) -> String:
 	if p.is_on_boat() and p.boat.ablaze():
 		return "fire."
 	return p.note if p.note_t > 0.0 else ""
+
+
+func talk_text(p: Player) -> String:
+	var near := Player.all.values().filter(func(o: Player) -> bool:
+		return o.said_t > 0.0 and o.feet().distance_to(p.feet()) < Player.HAIL_RANGE)
+	near.sort_custom(func(a: Player, b: Player) -> bool: return a.said_t < b.said_t)
+	return "\n".join(near.map(func(o: Player) -> String: return "%s: %s" % [o.display_name, o.said]))
 
 
 func info_text(p: Player) -> String:
