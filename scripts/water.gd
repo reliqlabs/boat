@@ -10,11 +10,14 @@ const FOAM_LEVELS := 6
 const DEEP := 3.0
 const OVERLAP := 1.08  # block width against spacing, or the sea bed shows through the seams
 
+static var paints: Array[ShaderMaterial] = []  # everything drawn with sea.gdshaderinc
+
 var patches: Array[Dictionary] = []  # {block, nodes, paints}
 var shore: Dictionary
 
 
 func _ready() -> void:
+	paints.clear()
 	for level in LEVELS:
 		var block := FINEST * pow(2.0, level)
 		var patch := {block = block, nodes = [], paints = []}
@@ -23,6 +26,35 @@ func _ready() -> void:
 			var cap := maxf(block * 0.5, 0.4)
 			add_layer(patch, level, Vector3(cap, cap * 0.4 + 0.04, cap * 0.85), 0.0, 2, true)
 		patches.append(patch)
+
+
+# A paint that needs to know the sea. It hears about it every frame from now on.
+static func join(paint: ShaderMaterial) -> void:
+	paint.set_shader_parameter("profile", PackedVector2Array(Deck.PROFILE))
+	paints.append(paint)
+
+
+# A box whose faces share their eight corners, a third of the usual work for the vertex shader. Nobody sees the
+# bottom of the sea's own blocks.
+static func crate(size: Vector3, bottom: bool) -> ArrayMesh:
+	var box := Greybox.box(size).get_mesh_arrays()
+	var spots: PackedVector3Array = box[Mesh.ARRAY_VERTEX]
+	var corners := PackedVector3Array()
+	var faces := PackedInt32Array()
+	var out: PackedVector3Array = box[Mesh.ARRAY_NORMAL]
+	for i: int in box[Mesh.ARRAY_INDEX]:
+		if out[i].y < -0.5 and not bottom:
+			continue
+		if not corners.has(spots[i]):
+			corners.append(spots[i])
+		faces.append(corners.find(spots[i]))
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = corners
+	data[Mesh.ARRAY_INDEX] = faces
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	return mesh
 
 
 func add_layer(patch: Dictionary, level: int, size: Vector3, y: float, copies: int, foam: bool) -> void:
@@ -36,7 +68,7 @@ func add_layer(patch: Dictionary, level: int, size: Vector3, y: float, copies: i
 				spots.append(Vector3(i + 0.5 - CELLS / 2.0, 0.0, j + 0.5 - CELLS / 2.0) * patch.block)
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.mesh = Greybox.box(size)
+	multi.mesh = crate(size, foam)
 	multi.instance_count = spots.size()
 	for i in spots.size():
 		multi.set_instance_transform(i, Transform3D(Basis.IDENTITY, spots[i]))
@@ -47,7 +79,7 @@ func add_layer(patch: Dictionary, level: int, size: Vector3, y: float, copies: i
 	paint.set_shader_parameter("foam", foam)
 	paint.set_shader_parameter("block", patch.block)
 	paint.set_shader_parameter("albedo", COLOR)
-	paint.set_shader_parameter("profile", PackedVector2Array(Deck.PROFILE))
+	join(paint)
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = multi
 	node.material_override = paint
@@ -82,10 +114,9 @@ func set_shore(isl: Dictionary) -> void:
 		image.blit_rect(sand, Rect2i(0, 0, n, n), Vector2i(0, World.GRID))
 		bed = ImageTexture.create_from_image(image)
 		coast = Vector4(shore.pos.x, shore.pos.y, shore.cell, World.BLOCK)
-	for patch in patches:
-		for paint: ShaderMaterial in patch.paints:
-			paint.set_shader_parameter("bed", bed)
-			paint.set_shader_parameter("coast", coast)
+	for paint in paints:
+		paint.set_shader_parameter("bed", bed)
+		paint.set_shader_parameter("coast", coast)
 
 
 func _process(_delta: float) -> void:
@@ -113,6 +144,21 @@ func _process(_delta: float) -> void:
 	var rain: float = Sea.rain()
 	var run: Vector2 = Sea.waves[0][0]
 	var k := TAU / Sea.SWELL_LENGTH
+	for paint in paints:
+		paint.set_shader_parameter("under", under)
+		paint.set_shader_parameter("skylight", DayCycle.skylight)
+		paint.set_shader_parameter("wave_a", a)
+		paint.set_shader_parameter("wave_b", b)
+		paint.set_shader_parameter("wave_scale", scale_now)
+		paint.set_shader_parameter("breeze", breeze)
+		paint.set_shader_parameter("rain", rain)
+		paint.set_shader_parameter("swell_run", Vector4(run.x, run.y, k, Sea.swell_now))
+		paint.set_shader_parameter("swell_beat", Vector2(sqrt(9.8 * k), Sea.topples_at))
+		paint.set_shader_parameter("harbour", Sea.harbour)
+		paint.set_shader_parameter("shelter", Sea.HARBOUR)
+		paint.set_shader_parameter("boat_count", hulls.size())
+		paint.set_shader_parameter("boat_inverse", inverses)
+		paint.set_shader_parameter("hull", hulls)
 	var finer := Vector4.ZERO
 	for patch in patches:
 		# Snapping to the next patch's blocks makes the edges meet exactly.
@@ -123,18 +169,4 @@ func _process(_delta: float) -> void:
 			node.position.z = at.y
 		for paint: ShaderMaterial in patch.paints:
 			paint.set_shader_parameter("finer", finer)
-			paint.set_shader_parameter("under", under)
-			paint.set_shader_parameter("skylight", DayCycle.skylight)
-			paint.set_shader_parameter("wave_a", a)
-			paint.set_shader_parameter("wave_b", b)
-			paint.set_shader_parameter("wave_scale", scale_now)
-			paint.set_shader_parameter("breeze", breeze)
-			paint.set_shader_parameter("rain", rain)
-			paint.set_shader_parameter("swell_run", Vector4(run.x, run.y, k, Sea.swell_now))
-			paint.set_shader_parameter("swell_beat", Vector2(sqrt(9.8 * k), Sea.topples_at))
-			paint.set_shader_parameter("harbour", Sea.harbour)
-			paint.set_shader_parameter("shelter", Sea.HARBOUR)
-			paint.set_shader_parameter("boat_count", hulls.size())
-			paint.set_shader_parameter("boat_inverse", inverses)
-			paint.set_shader_parameter("hull", hulls)
 		finer = Vector4(at.x, at.y, CELLS * patch.block / 2.0, 0.0)
