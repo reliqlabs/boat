@@ -16,6 +16,8 @@ const REACH := 1.5
 const SCOOP := 4.0  # kg
 const KNOCK_SPEED := 6.0
 const MAX_KICK := 900.0  # N s, a person landing at 12 m/s
+const JOLT := 2.5  # m/s lost at a stroke that throws loose gear and standing crew
+const GRIP := 5.0  # and that tears people off their posts
 const HEAD_HEIGHT := 1.7  # a boom higher than this above the deck clears everyone
 const FIRE_GROWTH := 1.0 / 25.0  # per s
 const BURN_RATE := 1.0 / 60.0  # per s, fully ablaze
@@ -62,6 +64,7 @@ var lines := []  # mooring lines: [cleat (boat-local), tie (world), scope]
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
 var knocked_at := {}  # peer id -> Sea.time
+var way := Vector3.ZERO  # its velocity a moment ago
 var bailed_at := {}  # peer id -> Sea.time
 
 
@@ -177,6 +180,7 @@ func reset(at: Transform3D) -> void:
 	force_update_transform()
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
+	way = Vector3.ZERO
 	clear_state()
 	tie_up()
 
@@ -344,6 +348,7 @@ func _physics_process(dt: float) -> void:
 	step_sails(dt)
 	step_mooring()
 	step_sinking(dt)
+	step_jolt(dt)
 	net_pos = global_position
 	net_rot = global_basis.get_rotation_quaternion()
 
@@ -525,7 +530,7 @@ func knock_crew(i: int, from: float) -> void:
 		var ang := atan2(rel.x, rel.y)
 		if rel.length() > 0.3 and rel.length() < spec.sails[i].foot and ang >= minf(from, boom) and ang <= maxf(from, boom):
 			knocked_at[p.peer] = Sea.time
-			p.knock.rpc_id(p.peer, Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
+			p.knock.rpc_id(p.get_multiplayer_authority(), Vector2(cos(ang), -sin(ang)) * signf(boom - from) * KNOCK_SPEED)
 
 
 func step_mooring() -> void:
@@ -536,6 +541,31 @@ func step_mooring() -> void:
 		if stretch > 0.0:
 			var n := d.normalized()
 			apply_force(n * mass * (18.0 * stretch - 3.6 * point_velocity(cleat).dot(n)), cleat - global_position)
+
+
+# When the boat stops dead, whoever and whatever stands on it does not.
+func step_jolt(dt: float) -> void:
+	var lost := (way - linear_velocity) * Vector3(1, 0, 1)
+	way = way.lerp(linear_velocity, 1.0 - exp(-12.0 * dt))
+	if lost.length() < JOLT:
+		return
+	way = linear_velocity
+	var on := global_basis.inverse() * lost
+	var flung := Vector2(on.x, on.z)
+	for p: Player in Player.all.values():
+		if not crew(p.peer):
+			continue
+		var station := station_of(p.peer)
+		if station != "" and flung.length() < GRIP:
+			continue
+		if station != "":
+			release_station(station)
+		p.knock.rpc_id(p.get_multiplayer_authority(), flung)
+	if Items.instance:
+		for item: int in Items.instance.all:
+			var it: Dictionary = Items.instance.all[item]
+			if it.holder == 0 and it.boat == id and it.hook < 0:
+				Items.instance.move(item, 0, id, it.pos, Vector3(on.x, 0.0, on.z))
 
 
 func step_sinking(dt: float) -> void:

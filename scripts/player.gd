@@ -412,6 +412,8 @@ func knock(v: Vector2) -> void:
 		return
 	slide_vel = v
 	stun = 1.0
+	if v.length() > Boat.KNOCK_SPEED:
+		vy = 2.5
 
 
 # Smallest angle from the view direction wins. INF if out of range or out of view.
@@ -561,10 +563,12 @@ func leave_boat(walk: Vector2) -> void:
 
 func to_world() -> void:
 	fishing.stop()
+	# Whoever leaves a moving boat keeps its speed.
+	var way := boat.point_velocity(feet()) + boat.global_basis * Vector3(slide_vel.x, 0.0, slide_vel.y)
 	pos = boat.to_global(pos)
 	yaw = wrapf(yaw + boat.global_rotation.y, -PI, PI)
 	state = WORLD
-	slide_vel = Vector2.ZERO
+	slide_vel = Vector2(way.x, way.z)
 	vy = 0.0
 
 
@@ -572,8 +576,9 @@ func to_boat(b: Boat, new_state: int, local: Vector3) -> void:
 	boat_id = b.id
 	pos = local
 	yaw = wrapf(yaw - b.global_rotation.y, -PI, PI)
+	var way := b.global_basis.inverse() * (Vector3(slide_vel.x, 0.0, slide_vel.y) - b.point_velocity(b.to_global(local)))
+	slide_vel = Vector2(way.x, way.z) if state == WORLD and new_state == ABOARD else Vector2.ZERO
 	state = new_state
-	slide_vel = Vector2.ZERO
 	vy = 0.0
 	jumped = false
 	in_water = false
@@ -594,7 +599,9 @@ func tick_world(dt: float) -> void:
 	if not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01:
 		var step := move_dir() * walk_speed() * dt
 		pos += Vector3(step.x, 0.0, step.y)
-	if not in_water and vy == 0.0:
+	if in_water or vy != 0.0:
+		pos += Vector3(slide_vel.x, 0.0, slide_vel.y) * dt
+	else:
 		# A big enough fish drags its angler off the pier.
 		var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Basis.IDENTITY, dt, fishing.drag())
 		pos = Vector3(res[0].x, pos.y, res[0].y)
@@ -622,7 +629,7 @@ func tick_world(dt: float) -> void:
 		return
 	if fishing.state != Fishing.IDLE:
 		fishing.stop()
-	slide_vel = Vector2.ZERO
+	slide_vel *= exp(-2.5 * dt)
 	jumped = false
 	sink_t += dt
 	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)

@@ -22,6 +22,7 @@ func _ready() -> void:
 	test_throws_land_where_the_arc_says()
 	test_fish_can_be_caught()
 	test_lanterns_hang_slide_and_break()
+	test_momentum()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -435,5 +436,49 @@ func test_lanterns_hang_slide_and_break() -> void:
 	boat.global_position = Vector3(3000.0, 0.5, 3000.0)
 	run.call(3.0)
 	check(lanterns.call().is_empty(), "a capsized boat loses its lanterns")
+	for node in get_children():
+		node.free()
+
+
+# A boat that stops dead throws its crew and gear forward, and whoever leaves a moving boat keeps its speed.
+func test_momentum() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new(Fleet.SCHOONER)
+	add_child(boat)
+	boat.global_position = Vector3(3000.0, 1.0, 3000.0)
+	var items := Items.new()
+	add_child(items)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	boat.linear_velocity = Vector3(0.0, 0.0, -4.0)
+	boat.way = boat.linear_velocity
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.0))
+	player.slide_vel = Vector2.ZERO
+	items.spawn(Items.BUCKET, 1.5, boat.id, Vector3(0.3, boat.deck.floor_y, 2.0))
+	boat.linear_velocity = Vector3(0.0, 0.0, -3.8)
+	boat.step_jolt(1.0 / 60.0)
+	check(player.slide_vel == Vector2.ZERO, "nobody notices a gentle slowing")
+	boat.stations["tiller"] = 1
+	boat.linear_velocity = Vector3.ZERO
+	boat.step_jolt(1.0 / 60.0)
+	check(player.slide_vel == Vector2.ZERO and items.all[1].vel.z < -3.0, "a hard stop throws loose gear forward, but not who holds a post")
+	boat.stations.clear()
+	boat.way = Vector3(0.0, 0.0, -4.0)
+	boat.step_jolt(1.0 / 60.0)
+	check(player.slide_vel.y < -3.0, "standing crew go forward, %.1f m/s" % player.slide_vel.y)
+	boat.stations["tiller"] = 1
+	boat.way = Vector3(0.0, 0.0, -9.0)
+	boat.step_jolt(1.0 / 60.0)
+	check(boat.stations.is_empty() and player.is_flying(), "a crash tears people off their posts")
+
+	boat.linear_velocity = Vector3(0.0, 0.0, -4.0)
+	player.slide_vel = Vector2.ZERO
+	player.to_world()
+	check(absf(player.slide_vel.y + 4.0) < 0.1, "whoever leaves keeps the boat's speed")
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.0))
+	check(player.slide_vel.length() < 0.1, "and matches it on coming back")
 	for node in get_children():
 		node.free()
