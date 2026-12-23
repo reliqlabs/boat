@@ -89,60 +89,32 @@ func _init(peer: int, is_stocky := false) -> void:
 	b.lay(slab, Vector3(0, 0.06 + slab.y / 2.0, 0), skin, Basis.IDENTITY, 0.0)
 	b.build(head)
 
-	sleeves(peer, wide, skin, stripe, coat, vest)
-	breeches(peer, wide, skin, stripe, dark if peer % 2 else LEATHER)
+	sleeves(peer, wide, skin, coat.darkened(0.1))
+	breeches(peer, wide, dark if peer % 2 else LEATHER)
 
 
-func sleeves(peer: int, wide: float, skin: Color, stripe: Color, coat: Color, vest: bool) -> void:
+# Limbs are plain, one colour each; on something this long and thin a pattern is only noise.
+func sleeves(peer: int, wide: float, skin: Color, cloth: Color) -> void:
 	for side in [-1.0, 1.0]:
 		var shoulder := joint(torso, Vector3(side * (wide / 2.0 + (0.06 if stocky else 0.03)), chest * 0.92, 0))
+		bone(shoulder, arm / 2.0, 0.14 if stocky else 0.075, cloth, peer + 3)
 		var elbow := joint(shoulder, Vector3.DOWN * arm / 2.0)
-		var b := Blocks.new(peer + 3)
-		bands(b, arm / 2.0, 0.14 if stocky else 0.075, stripe, LINEN)
-		if vest:
-			var cap := Vector3(0.18, 0.10, 0.18) if stocky else Vector3(0.10, 0.14, 0.11)
-			b.lay(cap, Vector3.DOWN * 0.04, BRASS if peer % 2 and side > 0 else coat)
-		b.build(shoulder)
-		b = Blocks.new(peer + 4)
-		bands(b, arm / 2.0, 0.13 if stocky else 0.065, LINEN, stripe)
-		var cuff := 0.17 if stocky else 0.10
-		b.lay(Vector3(cuff, 0.075, cuff), Vector3.DOWN * (arm / 2.0 - 0.055), coat, Basis.IDENTITY, 0.5)
-		var hand := Vector3(0.17, 0.17, 0.15) if stocky else Vector3(0.10, 0.15, 0.09)
-		b.lay(hand, Vector3.DOWN * (arm / 2.0 + 0.04), skin)
+		bone(elbow, arm / 2.0, 0.13 if stocky else 0.065, cloth, peer + 4)
+		var b := Blocks.new(peer + 5)
+		b.lay(Vector3(0.17, 0.17, 0.15) if stocky else Vector3(0.10, 0.15, 0.09), Vector3.DOWN * (arm / 2.0 + 0.04), skin)
 		b.build(elbow)
 		shoulders.append(shoulder)
 		elbows.append(elbow)
 
 
-func breeches(peer: int, wide: float, skin: Color, stripe: Color, cloth: Color) -> void:
-	var tall_boot := peer % 3 == 1
-	var top := leg * (0.22 if tall_boot else 0.32)
-	var thick := 0.16 if stocky else 0.10
+func breeches(peer: int, wide: float, cloth: Color) -> void:
 	for side in [-1.0, 1.0]:
 		var thigh := joint(hips, Vector3(side * wide * 0.28, 0, 0))
-		var b := Blocks.new(peer + 6)
-		b.lay(Vector3(thick, leg * 0.53, thick), Vector3.DOWN * leg * 0.25, cloth)
-		if not stocky:
-			b.lay(Vector3(0.12, 0.09, 0.12), Vector3.DOWN * leg * 0.46, cloth, Basis(Vector3.BACK, side * 0.19))
-			b.lay(Vector3(0.05, 0.09, 0.04), Vector3(side * 0.03, -leg * 0.5, -0.04), cloth)
-		b.build(thigh)
+		bone(thigh, leg / 2.0, 0.16 if stocky else 0.10, cloth, peer + 6)
 		var knee := joint(thigh, Vector3.DOWN * leg / 2.0)
-		b = Blocks.new(peer + 7)
-		if stocky:
-			b.lay(Vector3(0.17, leg * 0.55, 0.17), Vector3.DOWN * leg * 0.25, LEATHER)
-			b.lay(Vector3(0.19, 0.05, 0.19), Vector3.DOWN * 0.02, LEATHER.lightened(0.12))
-		else:
-			if tall_boot:
-				b.lay(Vector3(0.085, top + 0.03, 0.085), Vector3.DOWN * top / 2.0, skin)
-				b.lay(Vector3(0.055, 0.04, 0.02), Vector3(0, -top - 0.08, -0.06), BRASS, Basis.IDENTITY, 0.3)
-			else:
-				bands(b, top, 0.085, LINEN, stripe)
-			var boot := leg / 2.0 - top
-			b.lay(Vector3(0.10, boot + 0.03, 0.10), Vector3.DOWN * (top + boot / 2.0), LEATHER)
-			b.lay(Vector3(0.13, 0.085, 0.13), Vector3.DOWN * top, LEATHER.lightened(0.12))
-		b.build(knee)
+		bone(knee, leg / 2.0, 0.15 if stocky else 0.085, cloth, peer + 7)
 		var ankle := joint(knee, Vector3.DOWN * leg / 2.0)
-		b = Blocks.new(peer + 8)
+		var b := Blocks.new(peer + 8)
 		var shoe := Vector3(0.21, BOOT, 0.40) if stocky else Vector3(0.12, BOOT, 0.30)
 		b.lay(shoe, Vector3(0, -BOOT / 2.0, -0.07), LEATHER.darkened(0.4), Basis(Vector3.UP, side * -0.15))
 		b.build(ankle)
@@ -158,10 +130,10 @@ func joint(parent: Node3D, at: Vector3) -> Node3D:
 	return node
 
 
-func bands(b: Blocks, long: float, thick: float, cloth: Color, stripe: Color) -> void:
-	var at := Transform3D(Basis.IDENTITY, Vector3.DOWN * long / 2.0)
-	b.add(Vector3(thick, long * 1.06, thick), at, cloth)
-	b.add(Vector3(thick + 0.008, long / 3.0, thick + 0.008), at, stripe)
+func bone(parent: Node3D, long: float, thick: float, color: Color, from_seed: int) -> void:
+	var b := Blocks.new(from_seed)
+	b.lay(Vector3(thick, long * 1.06, thick), Vector3.DOWN * long / 2.0, color)
+	b.build(parent)
 
 
 func stripes(b: Blocks, wide: float, stripe: Color) -> void:
