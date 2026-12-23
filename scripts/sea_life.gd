@@ -1,6 +1,6 @@
 class_name SeaLife extends Node3D
 
-# Company for anyone going under. It gathers round the camera the moment it sinks, exists only on this
+# Company for anyone going under. It gathers round the camera when it sinks, exists only on this
 # screen, and draws its chances from its own generator so it can never touch the simulation.
 
 const SCHOOLS := [  # [fish, length (m), circles this wide (m), round a point this far ahead (m), depth (m), colour]
@@ -13,9 +13,12 @@ const JELLIES := 7
 const DEEP := -7.0  # ground below this leaves room for the whale
 const WHALE_AWAY := 13.0
 const WHALE_DEPTH := 6.0
+const LINGER := 30.0  # s they keep swimming on unseen, so bobbing at the surface finds them where they should be
+const NEAR := 30.0  # m
 
 var rng := RandomNumberGenerator.new()
 var clock := 0.0
+var unseen := INF  # s since the camera was last under
 var centre := Vector3.ZERO  # where the camera went under
 var ahead := Vector3.FORWARD  # which way it looked, level
 var schools: Array[MultiMeshInstance3D] = []
@@ -97,10 +100,11 @@ func build_whale() -> void:
 func _process(delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	var under: bool = camera != null and Sea.covers(camera.global_position)
-	if under and not visible:
+	if under and (unseen > LINGER or camera.global_position.distance_to(centre) > NEAR):
 		gather(camera)
+	unseen = 0.0 if under else unseen + delta
 	visible = under
-	if not under:
+	if unseen > LINGER:
 		return
 	clock += delta
 	for i in schools.size():
