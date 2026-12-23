@@ -9,34 +9,41 @@ const SMOKE_DRIFT := 0.012  # how hard the wind pushes the smoke, 1/s
 var tongues := CPUParticles3D.new()
 var smoke := CPUParticles3D.new()
 var glow := OmniLight3D.new()
+var paint: StandardMaterial3D
+var soot: StandardMaterial3D
 
 
 func _init(tongue_count: int, puff_count: int, glow_range: float) -> void:
-	var paint := Blocks.paint()
+	paint = Blocks.paint()
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.disable_fog = true  # haze would hide a fire at the very distance it should show from
 	var ramp := Gradient.new()
 	ramp.offsets = [0.0, 0.35, 0.6, 1.0]
-	ramp.colors = [Color(1.0, 0.85, 0.35), Color(1.0, 0.40, 0.08), Color(0.25, 0.10, 0.08), Color(0.10, 0.10, 0.10)]
+	ramp.colors = [Color(1.0, 0.85, 0.35), Color(1.0, 0.40, 0.08), Color(0.32, 0.13, 0.09), Color(0.20, 0.18, 0.17)]
 	set_up(tongues, tongue_count, 1.6, 0.16, paint, ramp)
 	tongues.spread = 12.0
 	tongues.initial_velocity_min = 0.6
 	tongues.initial_velocity_max = 1.6
 
-	var soot := Blocks.paint()
-	soot.disable_fog = true
+	soot = Blocks.paint()
+	soot.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# Smoke lets light through, so a low sun behind it glows in it.
+	soot.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+	soot.backlight_enabled = true
+	soot.backlight = Color(0.9, 0.9, 0.9)
+	# Black at the fire, grey, then white as it thins, and gone as haze.
 	var fade := Gradient.new()
-	fade.offsets = [0.0, 0.3, 1.0]
-	fade.colors = [Color(0.09, 0.08, 0.08), Color(0.20, 0.19, 0.19), Color(0.42, 0.41, 0.42)]
+	fade.offsets = [0.0, 0.035, 0.09, 0.18, 0.34, 0.6, 1.0]
+	fade.colors = [Color(0.08, 0.07, 0.07), Color(0.20, 0.19, 0.19), Color(0.36, 0.35, 0.35), Color(0.55, 0.54, 0.54, 0.95), Color(0.78, 0.77, 0.78, 0.75), Color(0.92, 0.92, 0.94, 0.38), Color(0.97, 0.97, 1.0, 0.0)]
 	set_up(smoke, puff_count, SMOKE_LIFE, 1.0, soot, fade)
+	smoke.draw_order = CPUParticles3D.DRAW_ORDER_VIEW_DEPTH
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.spread = 5.0
 	smoke.initial_velocity_min = SMOKE_RISE * 0.85
 	smoke.initial_velocity_max = SMOKE_RISE * 1.1
 	smoke.angle_max = 90.0
 	var swell := Curve.new()
-	swell.max_value = 16.0
-	for at: Vector2 in [Vector2(0.0, 0.5), Vector2(0.06, 2.2), Vector2(0.35, 9.0), Vector2(0.8, 15.0), Vector2(1.0, 0.0)]:
+	swell.max_value = 18.0
+	for at: Vector2 in [Vector2(0.0, 0.5), Vector2(0.06, 2.2), Vector2(0.35, 9.0), Vector2(0.75, 15.0), Vector2(1.0, 18.0)]:
 		swell.add_point(at)
 	smoke.scale_amount_curve = swell
 
@@ -64,6 +71,10 @@ func burn(strength: float, spread: Vector3, big: float) -> void:
 	tongues.emitting = strength > 0.0
 	smoke.emitting = strength > 0.0
 	glow.visible = strength > 0.0
+	# Haze would hide a fire at the very distance it should show from, but the murk under water may.
+	var camera := get_viewport().get_camera_3d()
+	paint.disable_fog = not camera or not Sea.covers(camera.global_position)
+	soot.disable_fog = paint.disable_fog
 	# Smoke already in the air drifts on after the fire is out.
 	var wind: Vector3 = Sea.wind(global_position)
 	smoke.gravity = wind * SMOKE_DRIFT
