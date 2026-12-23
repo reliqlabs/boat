@@ -23,6 +23,7 @@ func _ready() -> void:
 	test_fish_can_be_caught()
 	test_lanterns_hang_slide_and_break()
 	test_momentum()
+	test_tumble()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -469,16 +470,97 @@ func test_momentum() -> void:
 	boat.way = Vector3(0.0, 0.0, -4.0)
 	boat.step_jolt(1.0 / 60.0)
 	check(player.slide_vel.y < -3.0, "standing crew go forward, %.1f m/s" % player.slide_vel.y)
+	player.respawn()
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.0))
 	boat.stations["tiller"] = 1
 	boat.way = Vector3(0.0, 0.0, -9.0)
 	boat.step_jolt(1.0 / 60.0)
 	check(boat.stations.is_empty() and player.is_flying(), "a crash tears people off their posts")
+	player.respawn()
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.0))
 
 	boat.linear_velocity = Vector3(0.0, 0.0, -4.0)
 	player.slide_vel = Vector2.ZERO
 	player.to_world()
-	check(absf(player.slide_vel.y + 4.0) < 0.1, "whoever leaves keeps the boat's speed")
+	check(player.limp and absf(player.slide_vel.y + 4.0) < 0.1, "whoever falls off at speed tumbles and keeps the boat's speed")
 	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.0))
 	check(player.slide_vel.length() < 0.1, "and matches it on coming back")
+	var next := Boat.new()
+	add_child(next)
+	next.global_position = boat.global_position + Vector3.RIGHT * 2.0
+	next.linear_velocity = boat.linear_velocity
+	player.respawn()
+	player.to_boat(boat, Player.ABOARD, Vector3(1.6, boat.deck.floor_y, 0.0))
+	player.slide_vel = Vector2.ZERO
+	player.leave_boat(Vector2.RIGHT)
+	check(not player.limp and player.boat == next and player.state == Player.ABOARD, "stepping across at matching speed is safe")
 	for node in get_children():
 		node.free()
+
+
+func test_tumble() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new()
+	add_child(boat)
+	var items := Items.new()
+	add_child(items)
+	var p := Player.new()
+	p.name = "1"
+	add_child(p)
+	var dt := 1.0 / 60.0
+	var at := world.dock_point(7.0, 0.0)
+	var along := (world.dock_point(8.0, 0.0) - at).normalized()
+	boat.global_transform = Transform3D(Basis.looking_at(along), at + Vector3.UP * 0.5)
+	boat.linear_velocity = along * 2.0
+	for stocky: bool in [false, true]:
+		p.stocky = stocky
+		p.respawn()
+		p.to_boat(boat, Player.ABOARD, Vector3(0, boat.deck.floor_y, -1.0))
+		p._process(dt)
+		p.knock(Vector2(0, -2))
+		check(not p.limp and p.state == Player.ABOARD, "a soft knock leaves the sailor on deck")
+		var id := items.next_id
+		items.spawn(Items.BUCKET, 1.5, -1, p.feet(), -1, p.peer)
+		p.knock(Vector2(0, -6))
+		check(p.limp and p.state == Player.WORLD and p.jumped, "a hard knock throws the sailor free")
+		check(absf(p.slide_vel.length() - 8.0) < 0.01, "the sailor keeps the boat's speed")
+		check(items.all[id].holder == 0 and absf(items.all[id].vel.dot(along) - 8.0) < 0.01, "the bucket flies out of the sailor's hand")
+		var settled := false
+		var bounced := false
+		for i in 300:
+			var before := p.vy
+			p._physics_process(dt)
+			p._process(dt)
+			if before < 0 and p.vy > 0:
+				bounced = true
+			if not p.limp:
+				break
+			if p.still_t > 0.5 and not settled:
+				settled = true
+				p.jump()
+				check(p.vy == 0.0 and not p.can_target(), "the sailor cannot jump or interact while down")
+				check(p.camera.global_position.y > at.y, "the rolling camera stays above the dock")
+				check_doll(p.body, at.y)
+		check(bounced and settled, "the sailor bounces and comes to rest before rising")
+		check(not p.limp and absf(p.feet().y - at.y) < 0.01, "the sailor stands on the dock within five seconds")
+	for node in get_children():
+		node.free()
+
+
+func check_doll(f: Figure, floor_y: float) -> void:
+	var d := f.doll
+	var points := d.points
+	for p in points:
+		check(p.y >= floor_y, "the dock supports the fallen sailor at %s" % p)
+	check(absf(points[Ragdoll.HIP].distance_to(points[Ragdoll.NECK]) / d.trunk - 1.0) < 0.05, "the trunk keeps its length")
+	check(absf(points[Ragdoll.NECK].distance_to(points[Ragdoll.HEAD]) / d.skull - 1.0) < 0.05, "the head stays on the neck")
+	for i in 2:
+		var k := i * Ragdoll.SIDE
+		var elbow := points[k + Ragdoll.ELBOW]
+		var knee := points[k + Ragdoll.KNEE]
+		check(absf(elbow.distance_to(f.shoulders[i].global_position) / (f.arm / 2.0) - 1.0) < 0.05, "the upper arm keeps its length")
+		check(absf(elbow.distance_to(points[k + Ragdoll.HAND]) / (f.arm / 2.0) - 1.0) < 0.05, "the forearm keeps its length")
+		check(absf(knee.distance_to(f.thighs[i].global_position) / (f.leg / 2.0) - 1.0) < 0.05, "the thigh keeps its length")
+		check(absf(knee.distance_to(points[k + Ragdoll.FOOT]) / (f.leg / 2.0) - 1.0) < 0.05, "the shin keeps its length")

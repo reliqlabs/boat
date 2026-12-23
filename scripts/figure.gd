@@ -13,6 +13,7 @@ const BRASS := Color("ffbf43")
 const STRIPES := [Color("182545"), Color("ac2333"), Color("104e55"), Color("241e29")]
 
 var stocky: bool
+var doll: Ragdoll
 var belly: MeshInstance3D
 var leg: float
 var arm: float
@@ -177,6 +178,23 @@ func tie(b: Blocks, wide: float, sash: Color, left: bool) -> void:
 
 # at is the player's place on whatever they stand on, so a rolling boat does not make them run.
 func animate(p: Player, at: Vector3, delta: float) -> void:
+	if p.limp:
+		var pelvis := global_position + Vector3.UP * Ragdoll.REST
+		if not doll:
+			doll = Ragdoll.new(self, pelvis, p.launch)
+		doll.advance(self, pelvis, delta)
+		last = at
+		if p.rising == 0.0:
+			doll.pose(self, 1.0)
+			return
+	if doll:
+		hips.basis = Basis.IDENTITY
+		for i in 2:
+			knees[i].basis = Basis.IDENTITY
+			ankles[i].basis = Basis.IDENTITY
+			elbows[i].basis = Basis.IDENTITY
+		if not p.limp:
+			doll = null
 	clock += delta
 	var v := (at - last) / maxf(delta, 0.001)
 	last = at
@@ -257,6 +275,8 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 		sink = squat
 		tilt.x -= torso.rotation.x
 		head.rotation = tilt
+	if doll:
+		doll.pose(self, 1.0 - smoothstep(0.0, 1.0, p.rising))
 
 
 # Short legs plant a boot for half a beat. Move it back as fast as the sailor goes forward.

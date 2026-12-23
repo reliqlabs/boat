@@ -21,6 +21,8 @@ const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
 const BAIL_COOLDOWN := 0.8
 const HAIL_RANGE := 40.0
+const TUMBLE := 4.0  # m/s
+const GET_UP := 0.5
 
 static var calls: Array[AudioStream] = []
 static var mine: Player
@@ -28,11 +30,14 @@ static var all := {}  # peer id -> Player
 
 var state := WORLD
 var boat_id := 0  # index in Boat.fleet; only meaningful when ABOARD or CLIMB
-var pos := Vector3.ZERO  # feet; boat-local when ABOARD or CLIMB, world otherwise
+var pos := Vector3.ZERO  # underfoot or under the limp pelvis; boat-local when ABOARD or CLIMB
 var yaw := 0.0  # relative to the boat when ABOARD or CLIMB, world otherwise
 var pitch := 0.0
 var crouch := false
 var stocky := false
+var limp := false
+var launch := Vector3.ZERO
+var rising := 0.0
 var pointing := false
 var bobber := Vector3.INF  # world; INF means no line out
 var tension := 0.0  # N
@@ -52,6 +57,8 @@ var paused := false
 var prompt := ""
 var slide_vel := Vector2.ZERO
 var stun := 0.0
+var down_t := 0.0
+var still_t := 0.0
 var vy := 0.0  # m/s up; relative to the boat when ABOARD
 var jumped := false  # in the air from a jump, so a landing hits with full force
 var in_water := false
@@ -83,7 +90,7 @@ var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
 
 func _init() -> void:
 	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "stocky", "pointing", "bobber", "tension",
-		"bite_t", "hooked", "hooked_kg", "run_time", "display_name"]))
+		"bite_t", "hooked", "hooked_kg", "run_time", "display_name", "limp", "launch", "rising"]))
 
 
 func _enter_tree() -> void:
@@ -155,6 +162,7 @@ func respawn() -> void:
 	yaw = atan2(-out.x, -out.y)
 	slide_vel = Vector2.ZERO
 	stun = 0.0
+	limp = false
 	vy = 0.0
 	jumped = false
 	in_water = false
@@ -210,9 +218,15 @@ func _process(delta: float) -> void:
 	elif line:
 		line.queue_free()
 		line = null
+	if not camera or limp or body.doll:
+		body.animate(self, shown_pos, delta)
 	if camera:
-		camera.position.y = eye_height()
-		camera.rotation.x = pitch
+		if limp:
+			tumble_view(delta)
+			arc.visible = false
+			return
+		camera.position = Vector3.UP * eye_height()
+		camera.rotation = Vector3(pitch, 0, 0)
 		var held := Items.instance.held_by(peer)
 		aiming = aiming and not paused and not held.is_empty()
 		var casting := fishing.state == Fishing.CHARGING
@@ -222,10 +236,26 @@ func _process(delta: float) -> void:
 		elif aiming:
 			arc.trace(Items.instance.flight(self, held.kg), camera.global_position)
 		return
-	body.animate(self, shown_pos, delta)
 	body.visible = state != DEAD
 	label.position.y = Figure.TALL - body.sink + 0.3
 	label.text = display_name
+
+
+func tumble_view(delta: float) -> void:
+	var head := body.head.global_transform
+	var eye_at := head.origin + head.basis.y * body.doll.skull * 0.5
+	var weight := 1.0 - rising
+	var target := eye().lerp(eye_at, weight)
+	var k := lerpf(1.0 - exp(-12.0 * delta), 1.0, rising)
+	var view := camera.global_position.lerp(target, k)
+	view.y = maxf(view.y, body.doll.floor_at(view) + 0.12)
+	camera.global_position = view
+	var normal := Basis(Vector3.RIGHT, pitch)
+	var rotated := global_basis.transposed() * head.basis
+	# Ease through level when the shortest way round changes at half a turn.
+	var angle := normal.get_rotation_quaternion().angle_to(rotated.get_rotation_quaternion())
+	var tilt := normal.slerp(rotated, 0.55 * weight * (1.0 - smoothstep(1.9, PI, angle)))
+	camera.basis = camera.basis.slerp(tilt, k)
 
 
 # shortcut: hardcoded keys, move to InputMap when adding rebinding or controller support
@@ -271,6 +301,8 @@ func is_flying() -> bool:
 
 # Pushing off shoves the boat down just as hard.
 func jump() -> void:
+	if limp:
+		return
 	var speed := JUMP * burden()
 	if state == ABOARD and not is_flying() and stun == 0.0 and boat.station_of(peer) == "":
 		vy = speed
@@ -281,7 +313,7 @@ func jump() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_multiplayer_authority() or paused:
+	if not is_multiplayer_authority() or paused or limp:
 		return
 	if event is InputEventMouseMotion:
 		yaw = wrapf(yaw - event.screen_relative.x * LOOK_SPEED, -PI, PI)
@@ -312,7 +344,7 @@ func _physics_process(dt: float) -> void:
 	aim_hook = -1
 	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
-	crouch = key(KEY_CTRL) and not in_water
+	crouch = not limp and key(KEY_CTRL) and not in_water
 	stun = maxf(0.0, stun - dt)
 	match state:
 		ABOARD:
@@ -325,6 +357,9 @@ func _physics_process(dt: float) -> void:
 			dead_t -= dt
 			if dead_t <= 0.0:
 				respawn()
+	if limp:
+		recover(dt)
+		return
 	if can_target():
 		pick_target()
 	read_click(clicking())
@@ -338,7 +373,7 @@ func _physics_process(dt: float) -> void:
 
 # A press keeps its job until release, even if it puts a tool in the player's hand.
 func read_click(down: bool) -> void:
-	if not down or state == DEAD:
+	if not down or state == DEAD or limp:
 		click_mode = Click.UP
 	elif click_mode == Click.UP:
 		if state == ABOARD and boat.station_of(peer) != "":
@@ -389,6 +424,8 @@ func ahoy(index: int) -> void:
 
 
 func interact() -> void:
+	if limp:
+		return
 	var held := boat.station_of(peer) if state == ABOARD else ""
 	var station := held if held != "" else aim
 	if station != "" and is_flying():
@@ -408,12 +445,64 @@ func say(text: String) -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func knock(v: Vector2) -> void:
-	if multiplayer.get_remote_sender_id() > 1 or state != ABOARD:
+	if multiplayer.get_remote_sender_id() > 1 or state != ABOARD or limp:
 		return
 	slide_vel = v
-	stun = 1.0
-	if v.length() > Boat.KNOCK_SPEED:
-		vy = 2.5
+	if v.length() < TUMBLE:
+		stun = 1.0
+		return
+	vy = maxf(vy, 2.5)
+	to_world(true)
+
+
+func tumble() -> void:
+	limp = true
+	jumped = true
+	down_t = 0.0
+	still_t = 0.0
+	rising = 0.0
+	pointing = false
+	aiming = false
+	click_mode = Click.UP
+	greeted.clear()
+	launch = Vector3(slide_vel.x, vy, slide_vel.y)
+	lose_grip.rpc_id(1, launch)
+	# pos now tracks the bottom of the pelvis instead of the soles of the boots.
+	var lift := Figure.BOOT + body.leg - Ragdoll.REST - (0.12 if stocky else 0.7) * float(crouch)
+	pos.y += lift
+	if camera:
+		camera.position.y -= lift
+
+
+@rpc("authority", "call_local", "reliable")
+func lose_grip(velocity: Vector3) -> void:
+	if not multiplayer.is_server() or state == DEAD or not velocity.is_finite():
+		return
+	var items := Items.instance
+	var id := items.held_id(self)
+	if id:
+		var hand := feet() + Vector3(0.3, eye_height() - 0.65, -0.6).rotated(Vector3.UP, heading())
+		items.move(id, 0, -1, hand, velocity.limit_length(40.0))
+
+
+func recover(dt: float) -> void:
+	down_t += dt
+	if in_water or (vy == 0.0 and slide_vel.length() < 0.35):
+		still_t += dt
+	else:
+		still_t = 0.0
+	if rising > 0.0 or down_t >= 5.0 - GET_UP or still_t >= (0.15 if in_water else 0.7):
+		rising = minf(1.0, rising + dt / GET_UP)
+		if is_equal_approx(rising, 1.0) or down_t >= 5.0:
+			limp = false
+
+
+# A second, smaller bounce dies on contact.
+func rebound(fall: float) -> void:
+	if limp and fall > 1.6:
+		vy = fall * 0.25
+		jumped = true
+		slide_vel *= 0.8
 
 
 # Smallest angle from the view direction wins. INF if out of range or out of view.
@@ -424,7 +513,7 @@ func aim_angle(target: Vector3) -> float:
 
 
 func can_target() -> bool:
-	if paused:
+	if paused or limp:
 		return false
 	if state == ABOARD:
 		return not boat.sunk and boat.station_of(peer) == ""
@@ -514,12 +603,13 @@ func tick_aboard(dt: float) -> void:
 	var station := boat.station_of(peer)
 	var flying := is_flying()
 	# The host may grant a post after its taker has jumped; let them land on it first.
-	if station != "" and not boat.sunk and not flying:
+	if station != "" and not boat.sunk and not flying and not limp:
 		fishing.stop()
 		work_station(station)
 		return
-	use_item(dt)
-	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
+	if not limp:
+		use_item(dt)
+	var walk := Vector2.ZERO if limp or stun > 0.0 else move_dir()
 	var p := Vector2(pos.x, pos.z)
 	var floor_y := boat.deck.floor_y
 	if flying:
@@ -528,7 +618,9 @@ func tick_aboard(dt: float) -> void:
 		pos.y += vy * dt
 		if pos.y <= floor_y:
 			boat.thump.rpc_id(1, pos, MASS * -vy)
-			flying = false
+			pos.y = floor_y
+			rebound(-vy)
+			flying = vy > 0.0
 	else:
 		var res := Deck.slide_step(p, slide_vel, boat.global_basis, dt, fishing.drag())
 		p = res[0]
@@ -541,9 +633,7 @@ func tick_aboard(dt: float) -> void:
 	if not boat.sunk and boat.deck.contains(p.x, p.y):
 		return
 	if flying:
-		var rise := vy
 		to_world()
-		vy = rise
 		jumped = true
 	else:
 		leave_boat(walk)
@@ -552,8 +642,10 @@ func tick_aboard(dt: float) -> void:
 # A long step carries you onto a pier or the next boat. Otherwise you go in.
 func leave_boat(walk: Vector2) -> void:
 	var step := walk.normalized().rotated(-boat.global_rotation.y) * 0.8
-	to_world()
-	var ashore := pos + Vector3(step.x, 0.0, step.y)
+	var ashore := feet() + Vector3(step.x, 0.0, step.y)
+	to_world(false, ashore)
+	if limp:
+		return
 	if walk != Vector2.ZERO and board_at(ashore):
 		return
 	var ground := World.instance.ground_height(ashore.x, ashore.z)
@@ -561,7 +653,7 @@ func leave_boat(walk: Vector2) -> void:
 		pos = Vector3(ashore.x, ground, ashore.z)
 
 
-func to_world() -> void:
+func to_world(knocked := false, ashore := Vector3.INF) -> void:
 	fishing.stop()
 	# Whoever leaves a moving boat keeps its speed.
 	var way := boat.point_velocity(feet()) + boat.global_basis * Vector3(slide_vel.x, 0.0, slide_vel.y)
@@ -569,7 +661,15 @@ func to_world() -> void:
 	yaw = wrapf(yaw + boat.global_rotation.y, -PI, PI)
 	state = WORLD
 	slide_vel = Vector2(way.x, way.z)
-	vy = 0.0
+	var relative := way
+	if not knocked and not limp:
+		var destination := ashore if ashore.is_finite() else pos
+		var other := deck_at(destination, false)
+		if other and other != boat:
+			relative -= other.point_velocity(destination)
+	if not limp and (knocked or relative.length() >= TUMBLE):
+		vy += way.y
+		tumble()
 
 
 func to_boat(b: Boat, new_state: int, local: Vector3) -> void:
@@ -586,20 +686,30 @@ func to_boat(b: Boat, new_state: int, local: Vector3) -> void:
 
 # Gets onto whichever boat's deck is under a world point: a careful step down, or a jump that has to land.
 func board_at(p: Vector3, landing := false) -> bool:
+	var b := deck_at(p, landing)
+	if not b:
+		return false
+	var l := b.to_local(p)
+	to_boat(b, ABOARD, Vector3(l.x, b.deck.floor_y, l.z))
+	return true
+
+
+func deck_at(p: Vector3, landing: bool) -> Boat:
 	for b in Boat.fleet:
+		if b.sunk or (limp and b.global_basis.y.y <= 0.35):
+			continue
 		var l := b.to_local(p)
-		if not b.sunk and l.y > -1.5 and l.y < (b.deck.floor_y if landing else 1.6) and b.deck.contains(l.x, l.z):
-			to_boat(b, ABOARD, Vector3(l.x, b.deck.floor_y, l.z))
-			return true
-	return false
+		if l.y > -1.5 and l.y < (b.deck.floor_y if landing else 1.6) and b.deck.contains(l.x, l.z):
+			return b
+	return null
 
 
 func tick_world(dt: float) -> void:
 	# Nobody can swim: in deep water only feet on the bottom get you anywhere.
-	if not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01:
+	if not limp and (not in_water or pos.y < World.instance.ground_height(pos.x, pos.z) + 0.01):
 		var step := move_dir() * walk_speed() * dt
 		pos += Vector3(step.x, 0.0, step.y)
-	if in_water or vy != 0.0:
+	if in_water or vy != 0.0 or jumped:
 		pos += Vector3(slide_vel.x, 0.0, slide_vel.y) * dt
 	else:
 		# A big enough fish drags its angler off the pier.
@@ -612,20 +722,24 @@ func tick_world(dt: float) -> void:
 	var water: float = Sea.height(pos.x, pos.z)
 	if pos.y <= ground:
 		# Up a step without a jolt.
-		pos.y = move_toward(pos.y, ground, STEP_UP * dt) if ground - pos.y < 1.5 else ground
+		var impact := -vy
+		pos.y = move_toward(pos.y, ground, STEP_UP * dt) if not limp and ground - pos.y < 1.5 else ground
 		vy = 0.0
 		jumped = false
+		rebound(impact)
 	# The slack keeps a sinking player in the water while a wave drops away.
 	var slack := 0.3 if in_water else 0.0
 	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
 	if not in_water:
 		sink_t = 0.0
-		use_item(dt)
+		if not limp:
+			use_item(dt)
 		var fall := -vy
-		if not jumped:
+		if not jumped and not limp:
 			board_at(pos)
 		elif fall > 0.0 and board_at(pos, true):
 			boat.thump.rpc_id(1, pos, MASS * fall)
+			rebound(fall)
 		return
 	if fishing.state != Fishing.IDLE:
 		fishing.stop()
@@ -638,7 +752,7 @@ func tick_world(dt: float) -> void:
 		state = DEAD
 		dead_t = RESPAWN_TIME
 		in_water = false
-	elif sink_t < GRAB_TIME:
+	elif not limp and sink_t < GRAB_TIME:
 		for b in Boat.fleet:
 			if not b.sunk and flail_by_hull(b, b.to_local(Vector3(pos.x, water, pos.z))):
 				return
