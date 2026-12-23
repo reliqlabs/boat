@@ -133,6 +133,12 @@ func fishes() -> void:
 	seed(3)
 	await port.use("new_sea", {})
 	check(sailor.state == Player.WORLD and sailor.duty == "", "a new sea puts it back on the dock with nothing to do")
+	var game: Game = port.get_parent()
+	var run := game.run_id
+	game.captain = 5
+	game.ask_new_sea.rpc_id(1)
+	check(game.run_id == run and (await port.use("new_sea", {})).begins_with("not while"), "only the captain may start one while a boat floats")
+	game.captain = 1
 	await port.use("go", {to = "dock end"})
 	for i in 2:
 		var said := await port.use("fish", {})

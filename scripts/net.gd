@@ -22,7 +22,8 @@ func _ready() -> void:
 		start_steam()
 	var args := OS.get_cmdline_user_args()
 	var join_at := args.find("--join")
-	if args.has("--host"):
+	# --server hosts without a player of its own.
+	if args.has("--host") or args.has("--server"):
 		host_enet.call_deferred()
 	elif join_at >= 0 and join_at + 1 < args.size():
 		join_enet.call_deferred(args[join_at + 1])

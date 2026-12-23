@@ -216,11 +216,12 @@ func carry_out(p: Sailor, what: String, args: Dictionary) -> String:
 			return "said."
 		"new_sea":
 			var game: Game = get_parent()
-			if not multiplayer.is_server() or not (alone() or game.all_sunk()):
+			if not game.all_sunk() and (Player.all.size() > 1 or game.captain != p.peer):
 				return "not while others are sailing."
-			return await order(p, "", func(_my: int) -> String:
-				game.new_run()
-				return "a new sea.")
+			return await order(p, "", func(my: int) -> String:
+				var before := game.run_id
+				game.ask_new_sea.rpc_id(1)
+				return "a new sea." if await p.answered(my, func() -> bool: return game.run_id != before) else "no answer.")
 		"stop":
 			return await order(p, "", func(my: int) -> String:
 				var stop := await p.let_go(my)

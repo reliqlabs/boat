@@ -12,6 +12,9 @@ var weather := Weather.new()
 var players := Node3D.new()
 var spawner := MultiplayerSpawner.new()
 var smoke_t := 0.0
+var server_only := OS.get_cmdline_user_args().has("--server")
+# Peer id of who may start a new sea at any time: the host, or on a server whoever has been there longest.
+var captain := 1
 # Replicated by SyncSea; waves, wind and the sun all follow it.
 var sea_time: float:
 	get:
@@ -34,7 +37,7 @@ func _ready() -> void:
 	spawner.spawn_path = ^"../Players"
 	spawner.spawn_function = _spawn_player
 	add_named(spawner, "Spawner")
-	add_child(Sync.make("SyncSea", 0.5, ["sea_time"]))
+	add_child(Sync.make("SyncSea", 0.5, ["sea_time", "captain"]))
 	add_named(Water.new(), "Water")
 	add_named(DayCycle.new(), "DayCycle")
 	add_named(weather, "Weather")
@@ -47,13 +50,17 @@ func _ready() -> void:
 
 	if not Net.open():
 		return
-	add_named(HUD.new(), "HUD")
+	if not server_only:
+		add_named(HUD.new(), "HUD")
 	if OS.get_cmdline_user_args().has("--agent"):
 		add_named(AgentPort.new(), "AgentPort")
 	if multiplayer.is_server():
 		multiplayer.peer_disconnected.connect(_on_peer_left)
 		start_run(first_seed(), 1)
-		spawner.spawn(1)
+		if server_only:
+			muster()
+		else:
+			spawner.spawn(1)
 	else:
 		for b in boats:
 			b.follow_host()
@@ -111,6 +118,14 @@ func _on_peer_left(id: int) -> void:
 	var p := players.get_node_or_null(str(id))
 	if p:
 		p.free()
+	muster()
+
+
+# On a server, the longest there is captain, and the sea rests while nobody is.
+func muster() -> void:
+	if server_only:
+		captain = players.get_child(0).name.to_int() if players.get_child_count() > 0 else 0
+		get_tree().paused = captain == 0
 
 
 func _on_connected() -> void:
@@ -134,6 +149,7 @@ func hello() -> void:
 	if pier_fire.lit:
 		pier_fire.catch_up.rpc_id(id, pier_fire.packed)
 	spawner.spawn(id)
+	muster()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -161,11 +177,15 @@ func all_sunk() -> bool:
 	return boats.all(func(b: Boat) -> bool: return b.sunk)
 
 
-# Host only.
-func new_run() -> void:
-	start_run.rpc(randi(), run_id + 1)
+@rpc("any_peer", "call_local", "reliable")
+func ask_new_sea() -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if (id if id != 0 else 1) == captain or all_sunk():
+		start_run.rpc(randi(), run_id + 1)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_pressed() and event.physical_keycode == KEY_N and all_sunk() and multiplayer.is_server():
-		new_run()
+	if event.is_pressed() and event.physical_keycode == KEY_N and all_sunk():
+		ask_new_sea.rpc_id(1)

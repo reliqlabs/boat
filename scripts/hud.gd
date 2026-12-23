@@ -20,6 +20,7 @@ var talk := Label.new()
 var chat := LineEdit.new()
 var panel := PanelContainer.new()
 var body_button: Button
+var sea_button: Button
 
 
 func _ready() -> void:
@@ -94,10 +95,9 @@ func build_panel() -> void:
 	add_button(box, "tutorial", OS.shell_open.bind("https://duckduckgo.com/?q=sailing+classes+near+me"))
 	if Net.steam and Net.lobby_id != 0:
 		add_button(box, "invite", Net.invite)
-	if multiplayer.is_server():
-		add_button(box, "new sea", func() -> void:
-			game.new_run()
-			toggle_pause())
+	sea_button = add_button(box, "new sea", func() -> void:
+		game.ask_new_sea.rpc_id(1)
+		toggle_pause())
 	add_button(box, "leave", Net.leave)
 	add_button(box, "quit", get_tree().quit)
 
@@ -137,6 +137,7 @@ func _process(_delta: float) -> void:
 	dot.position = (tint.size - dot.size) / 2.0
 	var p := Player.mine
 	if panel.visible:
+		sea_button.visible = game.captain == multiplayer.get_unique_id()
 		body_button.visible = p != null
 		if p:
 			body_button.text = "body: short and wide" if p.stocky else "body: tall and thin"
@@ -164,7 +165,7 @@ func _process(_delta: float) -> void:
 
 func status_text(p: Player) -> String:
 	if game.all_sunk():
-		return "no boats left. %s" % ("n for a new sea." if multiplayer.is_server() else "ask the host for a new sea.")
+		return "no boats left. n for a new sea."
 	if p.state == Player.DEAD:
 		return "you drowned. %d." % ceili(p.dead_t)
 	if p.in_water:
