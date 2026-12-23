@@ -5,29 +5,31 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-# Clip, first frame in the film, first frame of the clip used. Each runs until the next. The song keeps 120 beats a
-# minute, so a beat is 30 frames.
+# Clip, first frame in the film, first frame of the clip used. Each runs until the next. A bar of music is 50 frames.
 EDITS = [
-    ("wind", 0, 0),
-    ("race_wide", 120, 24),
-    ("race_aboard", 240, 0),
-    ("storm", 300, 0),  # lightning strikes on the beat at 330
-    ("waves_deck", 390, 0),
-    ("capsize", 450, 40),
-    ("under", 600, 0),  # the song goes quiet
-    ("fishing", 720, 0),
-    ("fish_landed", 900, 0),
-    ("sunset", 960, 0),
-    ("lantern", 1050, 10),  # smashes on the beat at 1140
-    ("burn_close", 1230, 0),
-    ("burn_wide", 1380, 0),
-    ("island", 1477, 0),  # hits the beach on the beat at 1500
-    ("black", 1620, 0),  # the song holds its breath
-    ("title", 1650, 0),  # and ends
+    ("cast_off", 0, 0),
+    ("wind", 100, 0),
+    ("race_wide", 200, 24),
+    ("race_aboard", 350, 0),
+    ("boom", 450, 0),  # knocks him overboard on the beat at 500
+    ("fishing", 600, 0),
+    ("fish_landed", 750, 0),
+    ("waves_deck", 800, 0),
+    ("storm", 920, 0),  # lightning strikes on the beat at 950
+    ("bail", 1050, 0),
+    ("capsize", 1150, 40),
+    ("under", 1350, 0),
+    ("night", 1450, 0),
+    ("island", 1577, 0),  # hits the beach on the beat at 1600
+    ("lantern", 1750, 0),  # smashes on the beat at 1850
+    ("burn_close", 1900, 0),
+    ("douse", 2000, 0),
+    ("pier", 2150, 0),
+    ("burn_wide", 2300, 0),
+    ("sunset", 2400, 0),
+    ("title", 2550, 0),
 ]
-FRAMES = 1800
-SONG = Path(__file__).with_name("Salt_Spray_and_Steel.mp3")
-SONG_START = 30.09  # s, puts its last chord on the title
+FRAMES = 2700
 FPS = 60
 WORK = Path("/tmp/boat-demo")
 FILM = Path(__file__).with_name("boat-demo.mp4")
@@ -52,10 +54,6 @@ def cut(clips):
     inputs, filters, missing = [], [], []
     for index, (name, first, offset) in enumerate(EDITS):
         length = end_of(index) - first
-        if name == "black":
-            inputs += ["-f", "lavfi", "-i", f"color=black:size=1920x1080:rate={FPS}"]
-            filters.append(f"[{index}:v]trim=end_frame={length},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[v{index}]")
-            continue
         path = clips / f"{name}.mp4"
         available = frame_count(path)
         if available < offset + length:
@@ -70,13 +68,14 @@ def cut(clips):
     streams = "".join(f"[v{i}]" for i in range(len(EDITS)))
     filters.append(f"{streams}concat=n={len(EDITS)},settb=1/{FPS},setpts=N,"
                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv[film]")
-    if not SONG.is_file():
-        missing.append(f"{SONG}: missing")
+    music = WORK / "music.wav"
+    if not music.is_file():
+        missing.append(f"{music}: missing")
     if missing:
         sys.exit("The film was left alone. Film or make these first:\n" + "\n".join(missing))
-    inputs += ["-i", SONG]
-    sound = f"atrim=start={SONG_START}:duration=30,asetpts=PTS-STARTPTS,volume=-2.5dB,afade=t=in:d=0.01,afade=t=out:st=29.7:d=0.3,apad=whole_dur=30"
-    audio = ["-map", f"{len(EDITS)}:a", "-af", sound,
+    inputs += ["-i", music]
+    length = FRAMES // FPS
+    audio = ["-map", f"{len(EDITS)}:a", "-af", f"apad=whole_dur={length},atrim=duration={length}",
              "-c:a", "aac", "-b:a", "256k"]
     subprocess.run([
         "ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex_threads", "4",

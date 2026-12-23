@@ -25,7 +25,7 @@ func action() -> void:
 	var skipper := crew(b, Vector2(0.0, -0.41))
 
 	var trace := DisplayServer.get_name() == "headless"
-	for k in 169:
+	for k in 189:
 		var frame := k - 3
 		if frame == 0:
 			roll("island")
@@ -35,7 +35,9 @@ func action() -> void:
 		var from := hit - along * (3.45 + 2.30 * pan - 2.15 * push) - dir * (8.1 - 5.2 * pan - 7.05 * push)
 		from.y = 1.61 + 0.48 * pan - 0.69 * push
 		var to := hit + dir * (-3.98 + 5.53 * pan + 3.9 * push) + Vector3.UP * (1.28 - 0.59 * pan)
-		look_from(from, to, 42.0 - 3.0 * pan + 4.0 * push)
+		# Up with the survivors as they stand.
+		to.y += 0.62 * smoothstep(2.0, 2.7, t)
+		look_from(from, to, 42.0 - 3.0 * pan + 4.0 * push + 8.0 * smoothstep(2.0, 2.7, t))
 		if frame == 23:
 			shake(0.05)
 		if k < 25:

@@ -21,7 +21,7 @@ func action() -> void:
 	await secs(0.54)
 	b.axis["sheet:0"] = -0.52
 	b.axis["port:2"] = 0.62
-	for i in range(-3, 120):
+	for i in range(-3, 144):
 		if i == 0: roll("storm")
 		if i == 30:
 			var hit := w.tallest(b.global_position)
