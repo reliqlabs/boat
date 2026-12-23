@@ -164,8 +164,19 @@ func free_pad() -> int:
 	return -1
 
 
+# Where another window on this computer can join this same game, or "". Guests who came through Steam know no
+# address, and a Steam host whose port was taken would send people to whoever took it.
+func address_here() -> String:
+	if multiplayer.is_server():
+		return "127.0.0.1" if direct and direct.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED else ""
+	return pending.get("address", "")
+
+
 # Opens a window beside this one for somebody else at this computer, who plays with that gamepad.
 func add_window(pad: int) -> void:
+	var address := address_here()
+	if pad < 0 or address == "":
+		return
 	given.append(pad)
 	if not Pad.used:
 		Pad.index = -1
@@ -177,7 +188,7 @@ func add_window(pad: int) -> void:
 	var args := PackedStringArray(["--resolution", "%dx%d" % [half.x, half.y], "--position", "%d,%d" % [room.position.x + half.x, room.position.y + 40]])
 	if not OS.has_feature("template"):
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
-	args.append_array(["--", "--join", pending.get("address", "127.0.0.1"), "--pad", str(pad)])
+	args.append_array(["--", "--join", address, "--pad", str(pad)])
 	OS.create_instance(args)
 
 

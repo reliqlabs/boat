@@ -154,8 +154,7 @@ func _process(_delta: float) -> void:
 	dot.position = (tint.size - dot.size) / 2.0
 	var p := Player.mine
 	if panel.visible:
-		# A guest who came through Steam knows no address to give.
-		pad_button.visible = Net.free_pad() >= 0 and (multiplayer.is_server() or Net.pending.has("address"))
+		pad_button.visible = Net.free_pad() >= 0 and Net.address_here() != ""
 		sea_button.visible = game.captain == multiplayer.get_unique_id()
 		body_button.visible = p != null
 		if p:

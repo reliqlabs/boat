@@ -33,6 +33,7 @@ func _ready() -> void:
 	test_rigging()
 	test_two_ways_in()
 	test_gamepad()
+	test_second_window_finds_this_game()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -909,3 +910,18 @@ func test_gamepad() -> void:
 	Pad.used = false
 	for node in get_children():
 		node.free()
+
+
+func test_second_window_finds_this_game() -> void:
+	var other := ENetMultiplayerPeer.new()
+	other.create_server(Net.PORT + 1)
+	Net.direct = ENetMultiplayerPeer.new()
+	Net.direct.create_server(Net.PORT + 1)
+	check(Net.address_here() == "", "no second window while another game has the port")
+	Net.add_window(0)
+	check(Net.given.is_empty(), "and none opens")
+	other.close()
+	Net.direct.create_server(Net.PORT + 1)
+	check(Net.address_here() == "127.0.0.1", "a host who listens can be joined from here")
+	Net.direct.close()
+	Net.direct = null
