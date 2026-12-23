@@ -13,6 +13,7 @@ func _ready() -> void:
 	test_rig()
 	test_deck()
 	test_sea()
+	test_waves_grow_with_the_wind()
 	test_storms()
 	test_great_seas()
 	test_lightning()
@@ -71,9 +72,34 @@ func test_sea() -> void:
 		Sea.time = t
 		var h: float = Sea.height(10, 20)
 		check(h == Sea.height(10, 20), "height is deterministic")
-		check(absf(h) <= 0.58 * Sea.MAX_WAVES + 1.3 * Sea.SWELL_SIZE, "height %f in range" % h)
+		check(absf(h) <= Sea.WAVE_SUM * Sea.MAX_WAVES + 1.3 * Sea.SWELL_SIZE, "height %f in range" % h)
 		var speed: float = Sea.wind(Vector3.ZERO).length()
 		check(speed >= 0.5 and speed <= 25.0, "wind speed %f in range" % speed)
+
+
+func test_waves_grow_with_the_wind() -> void:
+	var beaufort := {44: 0.6, 67: 1.0, 93: 2.0}  # wind in tenths of m/s, significant height in m
+	var last := 0.0
+	var light_length := 0.0
+	for step in 161:
+		var breeze := step / 10.0
+		var amps := Sea.wave_heights(breeze)
+		var energy := 0.0
+		var weighted := 0.0
+		for i in amps.size():
+			var power := amps[i] * amps[i]
+			energy += power
+			weighted += power * Sea.WAVE_TABLE[i][1]
+		var height := 4.0 * sqrt(energy / 2.0)
+		check(is_finite(height) and height >= last, "wave height fell from %.3f to %.3f m at %.1f m/s" % [last, height, breeze])
+		last = height
+		if beaufort.has(step):
+			var target: float = beaufort[step]
+			check(absf(height - target) <= 0.3 * target, "at %.1f m/s expected about %.1f m, got %.2f m" % [breeze, target, height])
+		if step == 30:
+			light_length = weighted / energy
+		elif step == 93:
+			check(weighted / energy >= 2.0 * light_length, "mean wavelength doubles between 3 and 9.3 m/s")
 
 
 func test_world() -> void:
@@ -696,6 +722,7 @@ func test_rigging() -> void:
 		var boat := Boat.new(kind)
 		add_child(boat)
 		var ropes: Rigging = boat.get_node("Visuals").rigging
+		boat.hoists.fill(1.0)
 		boat.trims[0] = 0.7
 		boat.pulls[0] = 60.0 * boat.spec.sails[0].area
 		check(ropes.sheet_sag(0, 0.7) < 0.01 and ropes.sheet_sag(0, -0.7) < 0.01, "a sheet that holds a full sail is straight")

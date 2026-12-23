@@ -1,7 +1,12 @@
 extends Node
 
-# [offset from prevailing (deg), wavelength (m), amplitude (m)]
-const WAVE_TABLE := [[0.0, 34.0, 0.30], [25.0, 19.0, 0.16], [-35.0, 11.0, 0.08], [60.0, 7.0, 0.04]]
+# [offset from prevailing (deg), wavelength (m)]
+const WAVE_TABLE := [[0.0, 48.0], [25.0, 24.0], [-35.0, 12.0], [60.0, 6.0]]
+const PEAK_FACTOR := 0.83  # Pierson-Moskowitz peak wavelength per squared wind speed
+const MIN_PEAK := 2.0  # m, keeps a ripple in a dead calm
+const WAVE_STEEPNESS := 0.0155  # amplitude as a share of wavelength in a fully grown sea
+const WAVE_DECAY := 0.625  # how fast waves longer than the peak fade
+const WAVE_SUM := 0.58  # m, sum of amplitudes at a wave scale of 1
 
 const WEATHER := 1.5  # how widely the wind varies
 const MAX_WAVES := 2.4
@@ -66,17 +71,16 @@ func configure(new_seed: int) -> void:
 		noise.seed = run_seed + i
 		noise.frequency = noises[i][1]
 		noise.fractal_octaves = 2
-	_scale = -1.0
 	waves.clear()
-	for list in [_dirs, _ks, _amps, _phases]:
+	for list in [_dirs, _ks, _phases]:
 		list.clear()
 	for row in WAVE_TABLE:
 		var k: float = TAU / row[1]
-		waves.append([Vector2.from_angle(prevailing + deg_to_rad(row[0])), k, sqrt(9.8 * k), row[2], rng.randf() * TAU])
+		waves.append([Vector2.from_angle(prevailing + deg_to_rad(row[0])), k, sqrt(9.8 * k), 0.0, rng.randf() * TAU])
 		_dirs.append(waves[-1][0])
 		_ks.append(k)
-		_amps.append(waves[-1][3])
 		_phases.append(waves[-1][4])
+	_refresh_waves()
 
 
 # How bad the weather is: 0 is fair. Cloud comes first, then rain, and near 1 there is lightning.
@@ -106,17 +110,38 @@ func base_speed() -> float:
 	return lerpf(5.5 * exp(WEATHER * n_speed.get_noise_1d(time)), GALE, smoothstep(0.2, 0.9, storm()))
 
 
+# Changing wavelength would make crests race far from the origin.
+func wave_heights(breeze: float) -> PackedFloat64Array:
+	var peak := maxf(PEAK_FACTOR * breeze * breeze, MIN_PEAK)
+	var amps := PackedFloat64Array()
+	amps.resize(WAVE_TABLE.size())
+	for i in WAVE_TABLE.size():
+		var length: float = WAVE_TABLE[i][1]
+		amps[i] = WAVE_STEEPNESS * length * exp(-WAVE_DECAY * (length / peak) ** 2)
+	return amps
+
+
+func _refresh_waves() -> void:
+	_amps = wave_heights(base_speed())
+	var sum := 0.0
+	for amp in _amps:
+		sum += amp
+	_scale = clampf(sum / WAVE_SUM, 0.04, MAX_WAVES)
+	swell_now = SWELL_SIZE * smoothstep(0.35, 1.0, storm())
+	topples_at = lerpf(0.95, 0.55, storm())
+	_turns.resize(waves.size())
+	for i in waves.size():
+		_amps[i] = _amps[i] / sum * WAVE_SUM
+		waves[i][3] = _amps[i]
+		_turns[i] = waves[i][2] * time
+
+
 func wave_scale() -> float:
 	if not waves_enabled:
 		return 0.0
 	# Every buoyancy sample sees the same weather until the clock or seed changes.
 	if _scale < 0.0:
-		_scale = clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES)
-		swell_now = SWELL_SIZE * smoothstep(0.35, 1.0, storm())
-		topples_at = lerpf(0.95, 0.55, storm())
-		_turns.resize(waves.size())
-		for i in waves.size():
-			_turns[i] = waves[i][2] * time
+		_refresh_waves()
 	return _scale
 
 
