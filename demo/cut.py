@@ -5,25 +5,29 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-# Clip, first bar, exclusive end bar, source in-point in seconds.
+# Clip, first frame in the film, first frame of the clip used. Each runs until the next. The song keeps 120 beats a
+# minute, so a beat is 30 frames.
 EDITS = [
-    ("wind",        0,  2, 0.0),
-    ("race_wide",   2,  5, 0.0),
-    ("race_aboard", 5,  7, 0.0),
-    ("fishing",     7, 10, 0.0),
-    ("fish_landed", 10, 11, 0.0),
-    ("waves_wide", 11, 13, 0.0),
-    ("waves_deck", 13, 15, 0.0),
-    ("capsize",    15, 19, 0.0),
-    ("under",      19, 21, 0.0),
-    ("island",     21, 24, 0.0),
-    ("lantern",    24, 27, 0.0),
-    ("burn_close", 27, 29, 0.0),
-    ("burn_wide",  29, 31, 0.0),
-    ("sunset",     31, 33, 0.0),
-    ("title",      33, 36, 0.0),
+    ("wind", 0, 0),
+    ("race_wide", 120, 24),
+    ("race_aboard", 240, 0),
+    ("waves_wide", 300, 20),
+    ("waves_deck", 360, 0),
+    ("capsize", 450, 40),
+    ("under", 600, 0),  # the song goes quiet
+    ("fishing", 720, 0),
+    ("fish_landed", 900, 0),
+    ("sunset", 960, 0),
+    ("lantern", 1050, 10),  # smashes on the beat at 1140
+    ("burn_close", 1230, 0),
+    ("burn_wide", 1380, 0),
+    ("island", 1477, 0),  # hits the beach on the beat at 1500
+    ("black", 1620, 0),  # the song holds its breath
+    ("title", 1650, 0),  # and ends
 ]
-BAR = 50
+FRAMES = 1800
+SONG = Path(__file__).with_name("Salt_Spray_and_Steel.mp3")
+SONG_START = 30.09  # s, puts its last chord on the title
 FPS = 60
 WORK = Path("/tmp/boat-demo")
 FILM = Path(__file__).with_name("boat-demo.mp4")
@@ -40,14 +44,19 @@ def frame_count(path):
     return int(count) if count.isdecimal() else 0
 
 
+def end_of(index):
+    return EDITS[index + 1][1] if index + 1 < len(EDITS) else FRAMES
+
+
 def cut(clips):
-    assert EDITS[0][1] == 0 and EDITS[-1][2] == 36
-    assert all(a[2] == b[1] for a, b in zip(EDITS, EDITS[1:]))
     inputs, filters, missing = [], [], []
-    for index, (name, first, end, start) in enumerate(EDITS):
+    for index, (name, first, offset) in enumerate(EDITS):
+        length = end_of(index) - first
+        if name == "black":
+            inputs += ["-f", "lavfi", "-i", f"color=black:size=1920x1080:rate={FPS}"]
+            filters.append(f"[{index}:v]trim=end_frame={length},format=yuv420p,setsar=1,setpts=PTS-STARTPTS[v{index}]")
+            continue
         path = clips / f"{name}.mp4"
-        offset = round(start * FPS)
-        length = (end - first) * BAR
         available = frame_count(path)
         if available < offset + length:
             missing.append(f"{path}: {available} frames, need {offset + length}")
@@ -61,13 +70,13 @@ def cut(clips):
     streams = "".join(f"[v{i}]" for i in range(len(EDITS)))
     filters.append(f"{streams}concat=n={len(EDITS)},settb=1/{FPS},setpts=N,"
                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv[film]")
-    music = WORK / "music.wav"
-    if not music.is_file():
-        missing.append(f"{music}: missing")
+    if not SONG.is_file():
+        missing.append(f"{SONG}: missing")
     if missing:
         sys.exit("The film was left alone. Film or make these first:\n" + "\n".join(missing))
-    inputs += ["-i", music]
-    audio = ["-map", f"{len(EDITS)}:a", "-af", "apad=whole_dur=30,atrim=duration=30",
+    inputs += ["-i", SONG]
+    sound = f"atrim=start={SONG_START}:duration=30,asetpts=PTS-STARTPTS,volume=-2.5dB,afade=t=in:d=0.01,afade=t=out:st=29.7:d=0.3,apad=whole_dur=30"
+    audio = ["-map", f"{len(EDITS)}:a", "-af", sound,
              "-c:a", "aac", "-b:a", "256k"]
     subprocess.run([
         "ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex_threads", "4",
@@ -78,8 +87,8 @@ def cut(clips):
 
 
 def sheet():
-    samples = [(name, frame) for name, first, end, _ in EDITS
-               for frame in (first * BAR, (first + end) * BAR // 2, end * BAR - 1)]
+    samples = [(name, frame) for index, (name, first, _) in enumerate(EDITS)
+               for frame in (first, (first + end_of(index)) // 2, end_of(index) - 1)]
     select = "+".join(f"eq(n,{frame})" for _, frame in samples)
     rows = len(EDITS)
     pixels = subprocess.check_output([

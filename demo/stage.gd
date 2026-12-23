@@ -83,6 +83,7 @@ func hud(shown: bool) -> void:
 # speed in m/s: 4 gentle, 8 fresh with whitecaps, 13 near gale, 17 gale. Waves follow it.
 func weather(speed: float, hour: float) -> void:
 	Sea.forced = speed
+	Sea.storm_override = 0.0
 	Sea.time = fposmod(hour - DayCycle.START_HOUR, 24.0) / 24.0 * DayCycle.DAY
 
 
