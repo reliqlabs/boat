@@ -9,6 +9,9 @@ func action() -> void:
 	course(b, Vector3.FORWARD)
 	b.ignite(Vector3(0, b.deck.floor_y, 2.8))
 	await secs(29.6)
+	# The sails have only just caught, or there would be nothing left of them to see.
+	b.sail_burnt.fill(0.12)
+	b.sail_fires.fill(0.75)
 	var jumper := crew(b, Vector2(0.25, 2.65), -PI / 2)
 	var diver := crew(b, Vector2(0.32, -1.14), PI)
 	var runner := crew(b, Vector2(0.35, -3.1), PI)

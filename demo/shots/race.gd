@@ -14,13 +14,13 @@ func racer(which: int, at: Vector3, bow: Vector3, speed: float) -> Boat:
 
 
 func action() -> void:
-	weather(11.0, 14.3)
+	weather(10.0, 14.3)
 	var bow := downwind().rotated(Vector3.UP, deg_to_rad(91))
 	var side := bow.cross(Vector3.UP)
 	var start := open_water() + side * 14.0 - bow * 2.0
 	var left := racer(DINGHY, start - side * 3.4 - bow * 1.6, bow, 3.75)
 	var middle := racer(DINGHY_2, start, bow, 3.0)
-	var right := racer(KETCH, start + side * 2.4 - bow * 3.6, bow, 7.6)
+	var right := racer(KETCH, start + side * 2.05 - bow * 4.5, bow, 7.6)
 	var runner := crew(middle, Vector2(-0.28, -0.35), 1.5)
 	var spotter := crew(right, Vector2(-0.72, 1.65), 1.2)
 	spotter.stocky = true
@@ -31,13 +31,13 @@ func action() -> void:
 	await secs(0.4)
 	spotter.walk = Vector2(-0.1, -0.75)
 	lookout.walk = Vector2(0.45, 0.0)
-	runner.walk = Vector2(0.41, 0.5)
+	runner.walk = Vector2(0.16, 0.5)
 	await secs(0.2)
 	roll("race_wide")
-	for i in 350:
+	for i in 296:
 		face(spotter, middle.to_global(Vector3(0, 1.2, 1.45)))
 		face(lookout, right.to_global(Vector3(0, 1.1, 2.5)))
-		face(runner, right.to_global(Vector3(-0.7, 1.9, -0.45)) if i >= 180 else left.to_global(Vector3(0, 1.1, 1.45)))
+		face(runner, right.to_global(Vector3(-0.7, 2.5, -0.3)) if i >= 180 else left.to_global(Vector3(0, 1.1, 1.45)))
 		match i:
 			10:
 				lookout.walk = Vector2.ZERO
@@ -51,8 +51,10 @@ func action() -> void:
 				spotter.keys.clear()
 				spotter.jump()
 			63:
-				lookout.walk = Vector2.ZERO
+				lookout.walk = Vector2(-0.53, 0.0)
 				lookout.keys = {KEY_F: true}
+			88:
+				lookout.walk = Vector2.ZERO
 			94:
 				spotter.keys[KEY_CTRL] = true
 				spotter.walk = Vector2(0.4, 0.75)
@@ -75,26 +77,25 @@ func action() -> void:
 				runner.keys = {KEY_F: true}
 			193:
 				roll("race_aboard")
-				ride(right, Vector3(-0.46, 1.55, 3.78), Vector3(-2.5, 1.33, 0.1), 91.0, 0.9, 22.0)
+				ride(right, Vector3(-0.55, 1.55, 3.57), Vector3(-3.4, 1.7, 1.1), 88.0, 0.9, 22.0)
 			200:
 				runner.walk = Vector2.ZERO
 			217:
 				spotter.walk = Vector2.ZERO
-			236:
+			221:
 				runner.keys[KEY_CTRL] = true
-				runner.walk = Vector2(0.25, 0.3)
-			260:
+				runner.walk = Vector2(0.72, 0.15)
+			242:
 				runner.walk = Vector2.ZERO
-			275:
 				runner.keys.erase(KEY_CTRL)
 		if i < 193:
-			var from := middle.global_position - side * (6.2 - 0.036 * i) - bow * (6.9 + 0.005 * i)
-			from.y = Sea.height(from.x, from.z) + 1.65
-			var target := middle.global_position + side * (0.65 - 1.65 * smoothstep(80.0, 159.0, i)) + Vector3.UP * 2.15
+			var pass_by := smoothstep(55.0, 117.0, i)
+			var from := middle.global_position - side * (6.2 - 0.028 * i) - bow * (6.9 + 0.007 * i)
+			from.y = Sea.height(from.x, from.z) + 1.5 - pass_by * 0.77
+			var target := middle.global_position + side * (0.6 - 1.7 * pass_by) + Vector3.UP * 2.1
 			target.y = lerpf(target.y, right.global_position.y + 3.0, 0.42)
-			var pass_by := smoothstep(55.0, 132.0, i)
-			look_from(from, target + Vector3.UP * pass_by * 0.16, 62.5 + pass_by * 11.5)
+			look_from(from, target, 60.5 + pass_by * 10.0)
 		else:
 			_look = (middle.global_position - right.global_position).rotated(Vector3.UP, -right.global_rotation.y)
-			_look.y += 1.76 + 0.24 * smoothstep(239.0, 292.0, i)
+			_look.y += 1.85 + 0.18 * smoothstep(218.0, 258.0, i)
 		await get_tree().physics_frame

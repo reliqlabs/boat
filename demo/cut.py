@@ -11,8 +11,8 @@ EDITS = [
     ("wind", 0, 0),
     ("race_wide", 120, 24),
     ("race_aboard", 240, 0),
-    ("waves_wide", 300, 20),
-    ("waves_deck", 360, 0),
+    ("storm", 300, 0),  # lightning strikes on the beat at 330
+    ("waves_deck", 390, 0),
     ("capsize", 450, 40),
     ("under", 600, 0),  # the song goes quiet
     ("fishing", 720, 0),
