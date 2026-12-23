@@ -11,6 +11,7 @@ const REEF := 0.6
 const STOCKY_RATE := 1.7
 const LINE_REACH := 4.0  # m from a cleat to the pier
 const SHOVE := 0.6  # m/s
+const AIR := 1.225  # kg/m3
 const CE_UP := 0.36  # where a sail's force acts, as a share of its height and foot
 const CE_AFT := 0.39
 const REACH := 1.5
@@ -44,6 +45,8 @@ var deck: Deck
 var hydro: Hydro
 var size: float  # length relative to the 3.8 m dinghy the rig is drawn for
 var hull_inertia: Vector3
+var wind_points := PackedVector3Array()  # hull, then each mast
+var drag_areas := PackedVector3Array()  # projected area times drag coefficient on each axis
 # Post name -> boat-local (x, z). "tiller", "board", "moor", "halyard:<mast>", "sheet:<sail>", and for
 # headsails "port:<sail>" and "starboard:<sail>".
 var places := {}
@@ -94,9 +97,16 @@ func _init(kind := Fleet.DINGHY) -> void:
 		"board": Vector2(0, spec.board + 0.15),
 		"moor": Vector2(0, -1.5 * size),
 	}
+	var freeboard: float = 0.35 * spec.depth
+	wind_points.append(Vector3(0, deck.gunwale_y, 0))
+	drag_areas.append(Vector3(spec.length, 0, 0.6 * spec.beam) * freeboard)
+	var thick := 0.07 + 0.03 * size  # Match the spars in BoatVisuals.
 	for i in spec.masts.size():
-		places["halyard:%d" % i] = Vector2(-0.3 * deck.half_width, spec.masts[i].x)
-		hooks.append(Vector3(0, deck.floor_y + HOOK_UP, spec.masts[i].x - HOOK_OUT))
+		var mast: Vector2 = spec.masts[i]
+		wind_points.append(Vector3(0, mast.y * 0.5, mast.x))
+		drag_areas.append(Vector3(1.1, 0, 1.1) * (mast.y * thick))
+		places["halyard:%d" % i] = Vector2(-0.3 * deck.half_width, mast.x)
+		hooks.append(Vector3(0, deck.floor_y + HOOK_UP, mast.x - HOOK_OUT))
 	for i in spec.sails.size():
 		var s: Dictionary = spec.sails[i]
 		if s.has("tack"):
@@ -415,6 +425,7 @@ func _physics_process(dt: float) -> void:
 	step_lines()
 	foil(Vector3(0, -0.7 * size, spec.board), 0.0, (0.03 + 0.27 * board) * size * size)
 	foil(rudder_at(), rudder, 0.1 * size * size)
+	push_hull()
 	step_sails(dt)
 	step_mooring()
 	step_sinking(dt)
@@ -567,6 +578,18 @@ func foil(local_pt: Vector3, chord: float, area: float) -> void:
 	apply_force(global_basis * Rig.plate_force(water_flow(p), chord, area * wet, 1000.0, Rig.FOIL), p - global_position)
 
 
+func push_hull() -> void:
+	var wind := Sea.wind(global_position)
+	for i in wind_points.size():
+		var p := to_global(wind_points[i])
+		if Sea.covers(p):
+			continue
+		var flow := global_basis.inverse() * (wind - point_velocity(p))
+		flow.y = 0.0
+		var force := flow * drag_areas[i] * (0.5 * AIR * flow.length())
+		apply_force(global_basis * force, p - global_position)
+
+
 # Applies a sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
 func push_sail(i: int) -> Vector3:
 	var s: Dictionary = spec.sails[i]
@@ -579,7 +602,7 @@ func push_sail(i: int) -> Vector3:
 	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP * up), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
 	var cloth: float = s.area * up * (1.0 - sail_burnt[i])
-	var force := Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL)
+	var force := Rig.plate_force(flow, angle, cloth, AIR, Rig.SAIL)
 	pulls[i] = force.length()
 	apply_force(global_basis * force, p - global_position)
 	return flow

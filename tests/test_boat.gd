@@ -16,6 +16,7 @@ func _ready() -> void:
 	Sea.waves_enabled = false
 	Sea.storm_override = 0.0
 	await empty_boat_floats_level()
+	await bare_masts_drift_downwind()
 	await centred_crew_is_stable()
 	await crew_on_one_side_sinks()
 	await reaches_under_sail()
@@ -74,6 +75,19 @@ func empty_boat_floats_level() -> void:
 	check(roll_deg() < 3.0, "empty boat rolls %f deg" % roll_deg())
 	check(y > 0.05 and y < 0.35, "empty boat floats at y %f" % y)
 	check(boat.bilge == 0.0 and not boat.sunk, "empty boat is dry, bilge %f" % boat.bilge)
+
+
+func bare_masts_drift_downwind() -> void:
+	for kind: int in [Fleet.DINGHY, Fleet.SCHOONER]:
+		launch(Vector3(10, 0, 0), kind)
+		await run(20.0, func() -> bool: return roll_deg() >= 20.0)
+		var drift := boat.linear_velocity.x
+		check(drift > 0.1 and drift < 1.5, "bare %s drifts downwind at %.2f m/s" % [boat.spec.name, drift])
+		check(roll_deg() < 20.0 and not boat.sunk, "bare %s heels %.1f deg" % [boat.spec.name, roll_deg()])
+		launch(Vector3.ZERO, kind)
+		await run(20.0)
+		var speed := boat.linear_velocity.length()
+		check(speed < 0.05, "bare %s moves at %.2f m/s in a calm" % [boat.spec.name, speed])
 
 
 func centred_crew_is_stable() -> void:
@@ -345,6 +359,7 @@ func a_whale_lands_on_it() -> void:
 	for kind: int in [Fleet.PRAM, Fleet.DINGHY, Fleet.KETCH, Fleet.SCHOONER]:
 		launch(Vector3.ZERO, kind)
 		await run(1.0)
+		Sea.time = 0.0  # too early for a leap of its own
 		var whale := Whale.new()
 		add_child(whale)
 		whale.breach(whale.ambush(boat, PI / 2.0), PI / 2.0)
