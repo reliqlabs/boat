@@ -43,39 +43,32 @@ def frame_count(path):
 def cut(clips):
     assert EDITS[0][1] == 0 and EDITS[-1][2] == 36
     assert all(a[2] == b[1] for a, b in zip(EDITS, EDITS[1:]))
-    inputs, filters = [], []
+    inputs, filters, missing = [], [], []
     for index, (name, first, end, start) in enumerate(EDITS):
         path = clips / f"{name}.mp4"
         offset = round(start * FPS)
         length = (end - first) * BAR
         available = frame_count(path)
         if available < offset + length:
-            reason = f"{available} frames" if available else "missing or unreadable"
-            print(f"Warning: {path} ({reason}), need {offset + length}. Using a slate.", file=sys.stderr)
-            slate = WORK / "slates" / f"{name}.png"
-            slate.parent.mkdir(exist_ok=True)
-            image = Image.new("RGB", (960, 540), "#131518")
-            ImageDraw.Draw(image).text((480, 270), name, font_size=56, anchor="mm", fill="white")
-            image.save(slate)
-            inputs += ["-framerate", str(FPS), "-i", slate]
-            video = f"scale=1920:1080:flags=neighbor,format=yuv420p,loop=size=1:loop={length - 1}"
-        else:
-            inputs += ["-threads", "2", "-i", path]
-            video = f"trim=start_frame={offset}:end_frame={offset + length}"
-            if name != "title":
-                # The capture uses full-range 4:4:4. Convert its colours before tagging the film.
-                video += ",scale=1920:1080:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p"
+            missing.append(f"{path}: {available} frames, need {offset + length}")
+        inputs += ["-threads", "2", "-i", path]
+        video = f"trim=start_frame={offset}:end_frame={offset + length}"
+        if name != "title":
+            # The capture uses full-range 4:4:4. Convert its colours before tagging the film.
+            video += ",scale=1920:1080:flags=neighbor:out_color_matrix=bt709:out_range=tv,format=yuv420p"
         filters.append(f"[{index}:v]{video},setsar=1,setpts=PTS-STARTPTS[v{index}]")
 
     streams = "".join(f"[v{i}]" for i in range(len(EDITS)))
     filters.append(f"{streams}concat=n={len(EDITS)},settb=1/{FPS},setpts=N,"
                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv[film]")
-    audio = []
     music = WORK / "music.wav"
-    if music.exists():
-        inputs += ["-i", music]
-        audio = ["-map", f"{len(EDITS)}:a", "-af", "apad=whole_dur=30,atrim=duration=30",
-                 "-c:a", "aac", "-b:a", "256k"]
+    if not music.is_file():
+        missing.append(f"{music}: missing")
+    if missing:
+        sys.exit("The film was left alone. Film or make these first:\n" + "\n".join(missing))
+    inputs += ["-i", music]
+    audio = ["-map", f"{len(EDITS)}:a", "-af", "apad=whole_dur=30,atrim=duration=30",
+             "-c:a", "aac", "-b:a", "256k"]
     subprocess.run([
         "ffmpeg", "-loglevel", "error", "-y", *inputs, "-filter_complex_threads", "4",
         "-filter_complex", ";".join(filters), "-map", "[film]", *audio,

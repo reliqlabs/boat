@@ -1,5 +1,6 @@
 """The end card: BOAT in plain red Futura, as large as the screen allows. Writes clips/title.mp4."""
 
+import os
 import subprocess
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
@@ -42,6 +43,7 @@ def card():
 
 
 if __name__ == "__main__":
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     card().save("/tmp/boat-demo/title.png")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "60", "-i", "/tmp/boat-demo/title.png",
                     "-frames:v", "150", "-c:v", "libx264", "-crf", "6", "-pix_fmt", "yuv444p", OUT], check=True)
