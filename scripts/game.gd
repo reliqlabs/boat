@@ -48,6 +48,8 @@ func _ready() -> void:
 	if not Net.open():
 		return
 	add_named(HUD.new(), "HUD")
+	if OS.get_cmdline_user_args().has("--agent"):
+		add_named(AgentPort.new(), "AgentPort")
 	if multiplayer.is_server():
 		multiplayer.peer_disconnected.connect(_on_peer_left)
 		start_run(first_seed(), 1)
@@ -98,7 +100,9 @@ func storm_time() -> float:
 
 
 func _spawn_player(id: int) -> Node:
-	var p := Player.new()
+	# --agent hands this game's own player to a program.
+	var by_agent := id == multiplayer.get_unique_id() and OS.get_cmdline_user_args().has("--agent")
+	var p: Player = Sailor.new() if by_agent else Player.new()
 	p.name = str(id)
 	return p
 
