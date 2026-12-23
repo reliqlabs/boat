@@ -455,6 +455,23 @@ func knock(v: Vector2) -> void:
 	to_world(true)
 
 
+# Lightning came down beside me.
+func shock(at: Vector3) -> void:
+	if limp or in_water or not state in [WORLD, ABOARD]:
+		return
+	var away := (feet() - at) * Vector3(1, 0, 1)
+	away = away.normalized() * 5.0
+	vy = 4.0
+	if state == ABOARD:
+		away = boat.global_basis.inverse() * away
+		slide_vel = Vector2(away.x, away.z)
+		to_world(true)
+	else:
+		fishing.stop()
+		slide_vel = Vector2(away.x, away.z)
+		tumble()
+
+
 func tumble() -> void:
 	limp = true
 	jumped = true
@@ -596,7 +613,13 @@ func throws_water() -> bool:
 	if bail_t > 0.0 or not clicking() or Items.instance.held_kind(peer) != Items.BUCKET:
 		return false
 	bail_t = BAIL_COOLDOWN
+	pour.rpc(look_dir())
 	return true
+
+
+@rpc("authority", "call_local", "unreliable")
+func pour(dir: Vector3) -> void:
+	Wash.pour(feet() + Vector3.UP * (eye_height() - 0.5) + dir * 0.5, dir)
 
 
 func tick_aboard(dt: float) -> void:
@@ -743,6 +766,7 @@ func tick_world(dt: float) -> void:
 		return
 	if fishing.state != Fishing.IDLE:
 		fishing.stop()
+	pos += Sea.current(pos) * dt
 	slide_vel *= exp(-2.5 * dt)
 	jumped = false
 	sink_t += dt

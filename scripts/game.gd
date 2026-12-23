@@ -8,6 +8,7 @@ var world := World.new()
 var boats: Array[Boat] = []
 var items := Items.new()
 var pier_fire := PierFire.new()
+var weather := Weather.new()
 var players := Node3D.new()
 var spawner := MultiplayerSpawner.new()
 var smoke_t := 0.0
@@ -16,8 +17,9 @@ var sea_time: float:
 	get:
 		return Sea.time
 	set(value):
-		if not is_multiplayer_authority() and absf(Sea.time - value) > 0.25:
-			Sea.time = value
+		# Small steps, or the great seas would jump under a guest's boat.
+		if not is_multiplayer_authority():
+			Sea.time = value if absf(Sea.time - value) > 0.25 else lerpf(Sea.time, value, 0.2)
 
 
 func _ready() -> void:
@@ -35,6 +37,7 @@ func _ready() -> void:
 	add_child(Sync.make("SyncSea", 0.5, ["sea_time"]))
 	add_named(Water.new(), "Water")
 	add_named(DayCycle.new(), "DayCycle")
+	add_named(weather, "Weather")
 	add_named(Leaves.new(), "Leaves")
 	add_named(SeaLife.new(), "SeaLife")
 	add_named(Wash.new(), "Wash")
@@ -85,6 +88,14 @@ func first_seed() -> int:
 	return args[at + 1].to_int() if at >= 0 and at + 1 < args.size() else randi()
 
 
+# --storm starts as the first thunderstorm rolls in.
+func storm_time() -> float:
+	var t := 0.0
+	while Sea.storm_at(t) < 0.35 or Sea.storm_at(t + 60.0) < 0.95:
+		t += 5.0
+	return t
+
+
 func _spawn_player(id: int) -> Node:
 	var p := Player.new()
 	p.name = str(id)
@@ -129,8 +140,9 @@ func start_run(new_seed: int, id: int) -> void:
 	Sea.configure(run_seed)
 	world.generate(run_seed)
 	pier_fire.reset()
+	weather.reset()
 	if multiplayer.is_server():
-		Sea.time = 0.0
+		Sea.time = storm_time() if OS.get_cmdline_user_args().has("--storm") else 0.0
 		for i in boats.size():
 			boats[i].reset(world.berth(Fleet.BERTHS[i][1], Fleet.BERTHS[i][2], boats[i].spec.beam))
 		items.stock()

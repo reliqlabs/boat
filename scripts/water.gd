@@ -108,6 +108,11 @@ func _process(_delta: float) -> void:
 		inverses.append(Projection(boat.global_transform.affine_inverse()))
 		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
 	var under: bool = Sea.covers(eye)
+	var scale_now: float = Sea.wave_scale()
+	var breeze: float = Sea.base_speed()
+	var rain: float = Sea.rain()
+	var run: Vector2 = Sea.waves[0][0]
+	var k := TAU / Sea.SWELL_LENGTH
 	var finer := Vector4.ZERO
 	for patch in patches:
 		# Snapping to the next patch's blocks makes the edges meet exactly.
@@ -122,8 +127,11 @@ func _process(_delta: float) -> void:
 			paint.set_shader_parameter("skylight", DayCycle.skylight)
 			paint.set_shader_parameter("wave_a", a)
 			paint.set_shader_parameter("wave_b", b)
-			paint.set_shader_parameter("wave_scale", Sea.wave_scale())
-			paint.set_shader_parameter("breeze", Sea.base_speed())
+			paint.set_shader_parameter("wave_scale", scale_now)
+			paint.set_shader_parameter("breeze", breeze)
+			paint.set_shader_parameter("rain", rain)
+			paint.set_shader_parameter("swell_run", Vector4(run.x, run.y, k, Sea.swell_now))
+			paint.set_shader_parameter("swell_beat", Vector2(sqrt(9.8 * k), Sea.topples_at))
 			paint.set_shader_parameter("harbour", Sea.harbour)
 			paint.set_shader_parameter("shelter", Sea.HARBOUR)
 			paint.set_shader_parameter("boat_count", hulls.size())

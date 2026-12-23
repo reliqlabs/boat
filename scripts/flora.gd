@@ -30,7 +30,7 @@ static func plant(world: World, isl: Dictionary, plant_seed: int) -> void:
 		_seagrass = build_tuft(true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = plant_seed
-	scatter(world, isl, rng, _tree, TREES, Vector2(0.0, 1.1), 2.2, 0.75 * isl.h, 900.0)
+	isl.trees = scatter(world, isl, rng, _tree, TREES, Vector2(0.0, 1.1), 2.2, 0.75 * isl.h, 900.0)
 	scatter(world, isl, rng, _tuft, TUFTS, Vector2(0.0, 1.1), 1.6, 0.6 * isl.h, 260.0)
 	scatter(world, isl, rng, _kelp, KELP, Vector2(0.9, 1.6), -8.0, -1.8, 90.0, KELP_HEIGHT)
 	scatter(world, isl, rng, _coral, CORALS, Vector2(0.85, 1.5), -8.0, -1.2, 90.0)
@@ -39,7 +39,7 @@ static func plant(world: World, isl: Dictionary, plant_seed: int) -> void:
 
 # Puts copies wherever the ground lies between low and high, in a ring given in island radii. Anything
 # with a reach is kept short enough to stay under water.
-static func scatter(world: World, isl: Dictionary, rng: RandomNumberGenerator, mesh: Mesh, tries: int, ring: Vector2, low: float, high: float, seen_from: float, reach := 0.0) -> void:
+static func scatter(world: World, isl: Dictionary, rng: RandomNumberGenerator, mesh: Mesh, tries: int, ring: Vector2, low: float, high: float, seen_from: float, reach := 0.0) -> MultiMesh:
 	var spots: Array[Transform3D] = []
 	for i in tries:
 		var at: Vector2 = isl.pos + Vector2.from_angle(rng.randf() * TAU) * sqrt(lerpf(ring.x * ring.x, ring.y * ring.y, rng.randf())) * isl.r
@@ -52,14 +52,17 @@ static func scatter(world: World, isl: Dictionary, rng: RandomNumberGenerator, m
 			spots.append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), Vector3(at.x, ground - 0.05, at.y)))
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
 	multi.mesh = mesh
 	multi.instance_count = spots.size()
 	for i in spots.size():
 		multi.set_instance_transform(i, spots[i])
+		multi.set_instance_color(i, Color.WHITE)
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = multi
 	node.visibility_range_end = seen_from + isl.r
 	world.add_child(node)
+	return multi
 
 
 static func material(grass: bool, height: float, submerged := false) -> ShaderMaterial:

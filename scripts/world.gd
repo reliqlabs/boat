@@ -27,7 +27,7 @@ static var instance: World
 # Sorted by distance from the origin; the first has the starting dock. Keys: pos (x, z), r, h, noise,
 # out (pier direction), shore (radius there), pier_start, pier_end, pier (its body), first (index of its
 # first section), standing (1 or 0 per section), cell and grid (the coarse sea bed), across and tops (the
-# land blocks).
+# land blocks), trees.
 var islands := []
 var sea_beds: Dictionary[Vector2i, Dictionary] = {}
 # Every pier cut into lengths, from the land outwards. Keys: isl (index), centre (on top), planks.
@@ -224,7 +224,7 @@ func build_pier(isl: Dictionary) -> void:
 	# Planks across and a beam under each edge, on posts that outlast them.
 	var top := PIER_TOP - body.position.y
 	for n: int in isl.standing.size():
-		var b := Blocks.new(isl.noise.seed + n)
+		var b := Blocks.new(isl.noise.seed + n, true)
 		var x := n * SECTION - long / 2.0
 		var end := minf(x + SECTION, long / 2.0)
 		for side in [-1.0, 1.0]:

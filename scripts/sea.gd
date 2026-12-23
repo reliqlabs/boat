@@ -5,6 +5,11 @@ const WAVE_TABLE := [[0.0, 34.0, 0.30], [25.0, 19.0, 0.16], [-35.0, 11.0, 0.08],
 
 const WEATHER := 1.5  # how widely the wind varies
 const MAX_WAVES := 2.4
+const SPELL := 480.0  # s, each brings one lot of bad weather
+const GALE := 15.0  # m/s, the wind in the thick of a storm
+const SWELL_LENGTH := 62.0  # m between the great seas of a storm
+const SWELL_SIZE := 2.3  # m above and below the level
+const SURF := 0.55  # how fast water tumbles in a breaking crest, as a share of the wave's own speed
 const HARBOUR := Vector3(40.0, 130.0, 0.3)  # calm within x m of the dock, open sea beyond y m, waves cut to z
 
 var time := 0.0:
@@ -12,6 +17,13 @@ var time := 0.0:
 		time = value
 		_scale = -1.0
 var _scale := -1.0
+var swell_now := 0.0  # m, SWELL_SIZE as far as the storm has raised it
+var topples_at := 1.0  # how high a stretch of crest must stand to topple
+var run_seed := 0
+var storm_override = null:  # 0 to 1, or null
+	set(value):
+		storm_override = value
+		_scale = -1.0
 var wind_override = null  # Vector3 or null
 var waves_enabled := true
 var harbour := Vector2.INF  # centre of the starting dock, set by World
@@ -36,7 +48,8 @@ func _process(_delta: float) -> void:
 		RenderingServer.global_shader_parameter_set("wind", Vector4(w.x / speed, w.z / speed, speed, time))
 
 
-func configure(run_seed: int) -> void:
+func configure(new_seed: int) -> void:
+	run_seed = new_seed
 	var rng := RandomNumberGenerator.new()
 	rng.seed = run_seed
 	prevailing = rng.randf() * TAU
@@ -53,9 +66,31 @@ func configure(run_seed: int) -> void:
 		waves.append([Vector2.from_angle(prevailing + deg_to_rad(row[0])), k, sqrt(9.8 * k), row[2], rng.randf() * TAU])
 
 
-# Drifts between light airs and a near gale over a few minutes, mostly force 2 to 6.
+# How bad the weather is: 0 is fair. Cloud comes first, then rain, and near 1 there is lightning.
+func storm() -> float:
+	return storm_at(time) if storm_override == null else storm_override
+
+
+func storm_at(t: float) -> float:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([run_seed, floori(t / SPELL)])
+	var worst := minf(rng.randf_range(0.5, 1.3), 1.0)
+	var since := fposmod(t, SPELL) - rng.randf_range(150.0, 230.0)
+	var lasts := rng.randf_range(130.0, 200.0)
+	return worst * smoothstep(0.0, 70.0, since) * (1.0 - smoothstep(lasts, lasts + 50.0, since))
+
+
+func cloud() -> float:
+	return smoothstep(0.0, 0.4, storm())
+
+
+func rain() -> float:
+	return smoothstep(0.4, 0.7, storm())
+
+
+# Drifts between light airs and a near gale over a few minutes, mostly force 2 to 6. A storm brings its own.
 func base_speed() -> float:
-	return 5.5 * exp(WEATHER * n_speed.get_noise_1d(time))
+	return lerpf(5.5 * exp(WEATHER * n_speed.get_noise_1d(time)), GALE, smoothstep(0.2, 0.9, storm()))
 
 
 func wave_scale() -> float:
@@ -64,7 +99,33 @@ func wave_scale() -> float:
 	# Every buoyancy sample sees the same weather until the clock or seed changes.
 	if _scale < 0.0:
 		_scale = clampf(pow(base_speed() / 6.0, 1.5), 0.04, MAX_WAVES)
+		swell_now = SWELL_SIZE * smoothstep(0.35, 1.0, storm())
+		topples_at = lerpf(0.95, 0.55, storm())
 	return _scale
+
+
+# The great seas: one long wave with a flat trough and a crest that leans ahead. x is its height for a size of 1,
+# y how hard it breaks there, 0 to 1. shaders/water.gdshader draws the same.
+func swell(at: Vector2) -> Vector2:
+	var down: Vector2 = waves[0][0]
+	var k := TAU / SWELL_LENGTH
+	var phase := k * down.dot(at) - sqrt(9.8 * k) * time
+	var crest := roundf(phase / TAU)
+	var ahead := phase - crest * TAU
+	var along := down.cross(at)
+	var stretch := 0.5 + 0.5 * sin(along * 0.031 + crest * 2.4 + time * 0.2) * cos(along * 0.013 - crest * 1.3)
+	var lean := ahead + 0.35 * sin(ahead) + 0.4 * sin(ahead) * sin(ahead)
+	var breaking := smoothstep(topples_at, topples_at + 0.2, stretch) * smoothstep(-0.2, 0.05, ahead) * (1.0 - smoothstep(0.4, 0.75, ahead))
+	return Vector2((0.55 + 0.45 * stretch) * (1.0 + cos(lean)) - 0.75, breaking)
+
+
+# The speed of the water itself. It only goes anywhere where a great sea breaks.
+func current(p: Vector3) -> Vector3:
+	if wave_scale() == 0.0 or swell_now == 0.0:
+		return Vector3.ZERO
+	var at := Vector2(p.x, p.z)
+	var speed := swell(at).y * swell_now / SWELL_SIZE * shelter(at) * SURF * sqrt(9.8 * SWELL_LENGTH / TAU)
+	return Vector3(waves[0][0].x, 0.0, waves[0][0].y) * speed
 
 
 func height(x: float, z: float) -> float:
@@ -77,7 +138,11 @@ func height(x: float, z: float) -> float:
 		sum += w[3] * sin(w[1] * dir.dot(at) - w[2] * time + w[4])
 	var world := World.instance
 	var shoal := world.shoaling(at) if world else 1.0
-	return wave_scale() * shelter(at) * shoal * sum
+	var open := shelter(at)
+	sum *= wave_scale()
+	if swell_now > 0.0:
+		sum += swell_now * open * swell(at).x
+	return open * shoal * sum
 
 
 func covers(p: Vector3) -> bool:

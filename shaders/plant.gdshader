@@ -8,9 +8,12 @@ uniform bool grass = false;
 uniform bool submerged = false; // moved by the swell, not the wind
 uniform float height = 5.0; // m, of the unscaled plant
 global uniform vec4 wind; // direction x, z, speed at the camera, time
+varying flat float ember; // a burning tree's blocks glow each in its own time
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
+	float own = fract(sin(dot(UV2, vec2(12.9898, 78.233)) + UV.y * 37.7) * 43758.5453);
+	ember = clamp((1.0 - COLOR.a) * 1.6 - 0.6 * own, 0.0, 1.0) * (0.55 + 0.45 * sin(wind.w * (3.0 + 4.0 * own) + own * 40.0));
 	bool leaf = UV.x > 0.0;
 	vec3 at = leaf ? (MODEL_MATRIX * vec4(UV2.x, UV.y * height, UV2.y, 1.0)).xyz : VERTEX;
 	float reach = leaf ? UV.y : clamp((VERTEX.y - root.y) / (height * length(MODEL_MATRIX[1].xyz)), 0.0, 1.0);
@@ -47,6 +50,7 @@ void vertex() {
 
 void fragment() {
 	ALBEDO = pow(COLOR.rgb, vec3(2.2));
+	EMISSION = mix(vec3(0.42, 0.012, 0.0), vec3(1.5, 0.34, 0.03), ember * ember) * smoothstep(0.0, 0.25, ember);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }

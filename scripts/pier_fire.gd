@@ -9,6 +9,7 @@ const SPARK := 0.1  # how a fire starts
 const CATCH := 0.5  # a fire this big spreads
 const LEAP := 1.2  # m between a pier and a hull that fire can cross
 const DOUSE := 0.3  # fire put out by one bucket
+const DRENCH := 1.0 / 13.0  # and per s by heavy rain
 const REACH := 3.0  # m from the thrower
 
 static var instance: PierFire
@@ -87,10 +88,13 @@ func step(dt: float) -> void:
 	if not lit:
 		return
 	var sections := World.instance.sections
+	var growth: float = GROWTH - Sea.rain() * DRENCH
 	for i in fires.size():
 		if fires[i] == 0.0:
 			continue
-		fires[i] = minf(1.0, fires[i] + GROWTH * dt)
+		# A sea that washes over the planks puts them out at once.
+		var at: Vector3 = sections[i].centre
+		fires[i] = 0.0 if Sea.covers(at) else clampf(fires[i] + growth * dt, 0.0, 1.0)
 		burnt[i] = minf(1.0, burnt[i] + fires[i] * BURN_RATE * dt)
 		if fires[i] > CATCH:
 			for j: int in [i - 1, i + 1]:
@@ -134,19 +138,31 @@ func fall(i: int) -> void:
 	world.collapse(i)
 
 
-# One bucket over the worst of the fire in reach.
+# One bucket from someone ashore.
 @rpc("any_peer", "call_local", "reliable")
 func douse() -> void:
 	var p := Player.caller(self)
 	if not p or p.state != Player.WORLD or Items.instance.held_kind(p.peer) != Items.BUCKET or Sea.time - doused_at.get(p.peer, -INF) < 0.7:
 		return
 	doused_at[p.peer] = Sea.time
+	douse_near(p.pos)
+
+
+# Host only: a bucket on whatever burns in reach of a point, the pier first. False if nothing does.
+func douse_near(from: Vector3) -> bool:
 	var worst := -1
 	for i in fires.size():
-		if fires[i] > (fires[worst] if worst >= 0 else 0.0) and World.instance.sections[i].centre.distance_to(p.pos) < REACH:
+		if fires[i] > (fires[worst] if worst >= 0 else 0.0) and World.instance.sections[i].centre.distance_to(from) < REACH:
 			worst = i
 	if worst >= 0:
 		fires[worst] = maxf(0.0, fires[worst] - DOUSE)
+		return true
+	for b in Boat.fleet:
+		var l := b.to_local(from)
+		var edge: Vector2 = b.deck.nearest_edge(l.x, l.z)[0]
+		if b.ablaze() and edge.distance_to(Vector2(l.x, l.z)) < REACH:
+			return b.douse()
+	return Weather.instance != null and Weather.instance.douse_tree(from)
 
 
 func _process(_delta: float) -> void:
@@ -160,4 +176,6 @@ func _process(_delta: float) -> void:
 			flames[i].global_position = sections[i].centre
 		if flames.has(i):
 			flames[i].burn(fires[i], Vector3(World.SECTION / 2.0, 0.05, World.SECTION / 2.0), 0.5)
-			sections[i].planks.material_override.albedo_color = Color.WHITE.lerp(BoatVisuals.CHAR, minf(1.0, burnt[i] * 1.4))
+			var paint: ShaderMaterial = sections[i].planks.material_override
+			paint.set_shader_parameter("fire", fires[i])
+			paint.set_shader_parameter("burnt", burnt[i])

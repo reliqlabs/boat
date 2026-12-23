@@ -9,6 +9,9 @@ uniform vec4 finer = vec4(0.0); // centre x, z and half-width of the finer patch
 uniform float wave_scale;
 uniform vec4 wave_a[4]; // dir.x, dir.z, k, amplitude
 uniform vec4 wave_b[4]; // omega, phase
+uniform vec4 swell_run; // direction x, z, wave number and height of the great seas
+uniform vec2 swell_beat; // their omega, and how high a stretch of crest must stand to topple
+uniform float rain;
 uniform float breeze; // mean wind speed, m/s
 uniform vec2 harbour;
 uniform vec3 shelter; // Sea.HARBOUR
@@ -58,6 +61,22 @@ vec3 waves(vec2 at) {
 		sum.yz += seen * wave_a[i].w * wave_a[i].z * cos(phase) * wave_a[i].xy;
 	}
 	return sum;
+}
+
+// As Sea.swell(): height, slope along its run, how hard it breaks, and the foam it leaves behind, for a size of 1.
+vec4 swell(vec2 at, out float ahead) {
+	float phase = swell_run.z * dot(swell_run.xy, at) - swell_beat.x * wind.w;
+	float crest = floor(phase / TAU + 0.5);
+	ahead = phase - crest * TAU;
+	float along = swell_run.x * at.y - swell_run.y * at.x;
+	float stretch = 0.5 + 0.5 * sin(along * 0.031 + crest * 2.4 + wind.w * 0.2) * cos(along * 0.013 - crest * 1.3);
+	float lean = ahead + 0.35 * sin(ahead) + 0.4 * sin(ahead) * sin(ahead);
+	float tall = 0.55 + 0.45 * stretch;
+	float slope = -tall * sin(lean) * (1.0 + 0.35 * cos(ahead) + 0.4 * sin(2.0 * ahead)) * swell_run.z;
+	float topples = smoothstep(swell_beat.y, swell_beat.y + 0.2, stretch);
+	float roll = topples * smoothstep(-0.2, 0.05, ahead) * (1.0 - smoothstep(0.4, 0.75, ahead));
+	float wake = topples * smoothstep(-2.6, 0.0, ahead) * (1.0 - step(0.05, ahead));
+	return vec4(tall * (1.0 + cos(lean)) - 0.75, slope, roll, wake);
 }
 
 // How hard the sea breaks at a point, 0 to 1: a few crests at force 3, many at 5, most at 7.
@@ -123,6 +142,18 @@ void vertex() {
 	float shoal = mix(0.3, 1.0, smoothstep(0.0, 4.0, -ground));
 	float lift = wave.x * scale * shoal;
 	vec2 slope = wave.yz * scale * shoal;
+	float roll = 0.0;
+	float wake = 0.0;
+	float ahead = 0.0;
+	float great = 0.0;
+	if (swell_run.w > 0.0) {
+		vec4 big = swell(centre, ahead);
+		great = swell_run.w * open * open * shoal * (1.0 - smoothstep(0.35, 0.8, block * swell_run.z / TAU));
+		lift += big.x * great;
+		slope += big.y * great * swell_run.xy;
+		roll = big.z * open;
+		wake = big.w * open;
+	}
 	float fleck = hash(cell + 9.0);
 	vec3 white = vec3(0.80, 0.86, 0.88) * mix(0.88, 1.08, fleck);
 	float froth = 0.0;
@@ -136,8 +167,30 @@ void vertex() {
 	}
 	if (foam) {
 		float cap = max(breaking(centre, wave.x, open) * shoal, froth * mix(0.55, 1.0, fleck));
-		local *= cap * mix(0.6, 1.2, hash(cell + 5.0));
+		cap = max(cap, wake * step(0.45, noise(centre * 0.7)) * 0.9);
+		// Rain knocks up a speck here and there.
+		float own = hash(cell + 21.0 + float(INSTANCE_ID % 2));
+		float drop = rain * step(block, 1.0) * step(0.86, hash(cell + 40.0 * own + floor(wind.w * 8.0 + own * 9.0)));
+		local *= max(cap * mix(0.6, 1.2, hash(cell + 5.0)), drop * 0.16 / block);
 		lift += block * 0.05 * cap;
+		if (roll > 0.0) {
+			// The toppling crest: blocks drawn together into one long roller that turns over down the front of the sea.
+			float turn = own * TAU - wind.w * 3.4;
+			float reach = roll * great * 0.62 * sqrt(hash(cell + 33.0 + own));
+			vec3 down = vec3(swell_run.x, 0.0, swell_run.y);
+			vec3 front = down * dot(local, down);
+			vec3 side = local - front - vec3(0.0, local.y, 0.0);
+			float along = dot(local, down);
+			local = side + down * (along * cos(turn) - local.y * sin(turn)) + vec3(0.0, along * sin(turn) + local.y * cos(turn), 0.0);
+			local *= 0.8 + 0.9 * roll;
+			float gather = (0.22 - ahead) / swell_run.z * 0.65;
+			float was = swell(centre, ahead).x;
+			centre += down.xz * gather;
+			lift += (swell(centre, ahead).x - was) * great;
+			centre += down.xz * reach * cos(turn);
+			lift += great * 0.22 * roll + reach * sin(turn);
+			white *= mix(1.0, mix(0.8, 1.6, own), roll);
+		}
 		tint = white;
 	} else {
 		// A little chop of its own keeps every block distinct from force 1 up.
@@ -146,6 +199,8 @@ void vertex() {
 		slope += vec2(sin(wind.w * 1.9 + own), cos(wind.w * 1.6 + own * 1.7)) * 0.09 * chop;
 		lift += sin(wind.w * 1.4 + own * 2.3) * 0.02 * chop;
 		float light = mix(0.82, 1.22, hash(cell + 3.0)) + 0.35 * wave.x * wave_scale * open;
+		light += 0.10 * lift * step(0.01, swell_run.w);
+		froth = max(froth, max(roll, wake * smoothstep(0.35, 0.65, noise(centre * 0.5)) * 0.7));
 		tint = mix(albedo * light, white, froth * mix(0.28, 0.9, fleck) * (up.y > 0.5 ? 1.0 : 0.25));
 		// Overlapping blocks at one height would flicker.
 		lift += (hash(cell + 13.0) - 0.5) * 0.03;

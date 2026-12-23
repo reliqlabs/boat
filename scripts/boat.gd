@@ -21,7 +21,17 @@ const GRIP := 5.0  # and that tears people off their posts
 const HEAD_HEIGHT := 1.7  # a boom higher than this above the deck clears everyone
 const FIRE_GROWTH := 1.0 / 25.0  # per s
 const BURN_RATE := 1.0 / 60.0  # per s, fully ablaze
+const SAIL_GROWTH := 1.0 / 6.0  # cloth goes up much faster
+const SAIL_BURN := 1.0 / 14.0
+const SET := 0.3  # hoisted this far, a sail can catch fire; lower, it smothers
 const DOUSE := 0.12  # fire put out by one bucket
+const SAIL_DOUSE := 0.3
+const SLOSH := 0.004  # by each kg of sea that comes in over the side
+const SOAK := 0.35  # and per s in a breaking crest
+const DRENCH := 1.0 / 22.0  # and per s by heavy rain, just more than a fire grows
+const STRUCK := 0.5  # fire set by lightning
+const CLOUDBURST := 0.1  # kg/s of heavy rain on each m2 of boat
+const RAINED_IN := 0.15  # rain alone fills this share of the bilge
 const HOOK_UP := 1.6  # m above the deck
 const HOOK_OUT := 0.22  # m ahead of the mast, clear of the boom
 
@@ -53,6 +63,8 @@ var aw_angle := 0.0  # apparent wind flag angle at the mast
 var fire := 0.0  # 0 out .. 1 fully ablaze
 var fire_at := Vector3.ZERO  # boat-local
 var burnt := 0.0  # 0 sound .. 1 burnt through
+var sail_fires := PackedFloat32Array()  # per sail, as fire
+var sail_burnt := PackedFloat32Array()  # 0 whole .. 1 gone
 var sunk := false
 
 # Host only from here on.
@@ -113,7 +125,7 @@ func _init(kind := Fleet.DINGHY) -> void:
 	visuals.name = "Visuals"
 	add_child(visuals)
 	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "hoists", "bilge", "aw_angle"]))
-	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sunk"]))
+	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sail_fires", "sail_burnt", "sunk"]))
 
 
 func _enter_tree() -> void:
@@ -148,6 +160,10 @@ func clear_state() -> void:
 	trims.resize(count)
 	angles.resize(count)
 	sides.resize(count)
+	sail_fires.resize(count)
+	sail_burnt.resize(count)
+	sail_fires.fill(0.0)
+	sail_burnt.fill(0.0)
 	for i in count:
 		trims[i] = JIB_MAX if is_headsail(i) else deg_to_rad(40.0)
 	angles.fill(0.0)
@@ -325,16 +341,47 @@ func bail() -> void:
 	if not p or Items.instance.held_kind(p.peer) != Items.BUCKET or Sea.time - bailed_at.get(p.peer, -INF) < 0.7:
 		return
 	bailed_at[p.peer] = Sea.time
-	if fire > 0.0:
-		fire = maxf(0.0, fire - DOUSE)
-	else:
+	if not douse() and not PierFire.instance.douse_near(p.feet()):
 		bilge = maxf(0.0, bilge - SCOOP)
 
 
-func ignite(at: Vector3) -> void:
+func ablaze() -> bool:
+	return fire > 0.0 or sail_worst() >= 0
+
+
+# The sail that burns hardest, or -1.
+func sail_worst() -> int:
+	var worst := -1
+	for i in sail_fires.size():
+		if sail_fires[i] > (sail_fires[worst] if worst >= 0 else 0.0):
+			worst = i
+	return worst
+
+
+# One bucket on the worst of it. False if nothing burns.
+func douse() -> bool:
+	var worst := sail_worst()
+	if worst >= 0 and sail_fires[worst] >= fire:
+		sail_fires[worst] = maxf(0.0, sail_fires[worst] - SAIL_DOUSE)
+	elif fire > 0.0:
+		fire = maxf(0.0, fire - DOUSE)
+	else:
+		return false
+	return true
+
+
+func ignite(at: Vector3, fierce := 0.15) -> void:
 	if fire == 0.0:
 		fire_at = at
-	fire = maxf(fire, 0.15)
+	fire = maxf(fire, fierce)
+
+
+# Lightning runs down a mast and sets fire to all it carries.
+func strike(mast: int) -> void:
+	ignite(Vector3(0.0, deck.floor_y, spec.masts[mast].x + 0.4), STRUCK)
+	for i in sail_fires.size():
+		if spec.sails[i].mast == mast and hoists[mast] > SET and sail_burnt[i] < 1.0:
+			sail_fires[i] = maxf(sail_fires[i], STRUCK)
 
 
 func _physics_process(dt: float) -> void:
@@ -404,10 +451,33 @@ func step_headsail_sheet(i: int, a: float, side: int, dt: float) -> void:
 func step_fire(dt: float) -> void:
 	if bilge > 0.5 * hydro.max_bilge:
 		fire = 0.0
+	var rain: float = Sea.rain()
+	var wet: float = rain * DRENCH + Sea.current(global_position).length() / 5.0 * SOAK
+	if rain > 0.0 and bilge < RAINED_IN * hydro.max_bilge:
+		bilge += rain * CLOUDBURST * spec.length * spec.beam * dt
 	if fire > 0.0:
-		fire = minf(1.0, fire + FIRE_GROWTH * dt)
+		fire = clampf(fire + (FIRE_GROWTH - wet) * dt, 0.0, 1.0)
 		burnt = minf(1.0, burnt + fire * BURN_RATE * dt)
 	bilge = minf(bilge + maxf(0.0, burnt - 0.33) * hydro.max_bilge / 20.0 * dt, hydro.max_bilge)
+	for i in sail_fires.size():
+		step_sail_fire(i, wet, dt)
+
+
+# Flames on deck climb into the sails set nearest to them, and a burning sail drops embers on the deck.
+func step_sail_fire(i: int, wet: float, dt: float) -> void:
+	var s: Dictionary = spec.sails[i]
+	var foot := Vector3(0.0, s.low, s.get("tack", spec.masts[s.mast].x) + 0.4 * s.foot)
+	if hoists[s.mast] < SET or sail_burnt[i] >= 1.0:
+		sail_fires[i] = 0.0
+	elif sail_fires[i] > 0.0:
+		sail_fires[i] = clampf(sail_fires[i] + (SAIL_GROWTH - wet * 2.0) * dt, 0.0, 1.0)
+		sail_burnt[i] = minf(1.0, sail_burnt[i] + sail_fires[i] * SAIL_BURN * dt)
+		if Sea.covers(to_global(foot + Vector3.UP)):
+			sail_fires[i] = 0.0
+		elif sail_fires[i] > 0.6:
+			ignite(Vector3(0.0, deck.floor_y, foot.z))
+	elif fire > 0.2 + 0.6 * absf(foot.z - fire_at.z) / spec.length:
+		sail_fires[i] = 0.1
 
 
 # [world_point, mass] of everything aboard.
@@ -486,7 +556,7 @@ func push_sail(i: int) -> Vector3:
 	var out: float = CE_AFT * s.foot
 	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
-	var cloth: float = s.area * hoists[s.mast] * (1.0 - burnt)
+	var cloth: float = s.area * hoists[s.mast] * (1.0 - sail_burnt[i])
 	apply_force(global_basis * Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL), p - global_position)
 	return flow
 

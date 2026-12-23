@@ -59,6 +59,16 @@ static func splash(at: Vector3, size: float) -> void:
 		instance.foam(at + out * 0.4 * force, out * rng.randf_range(0.3, 1.0) * force, rng.randf_range(0.15, 0.35) * force)
 
 
+# A bucketful, thrown.
+static func pour(at: Vector3, dir: Vector3) -> void:
+	if not instance:
+		return
+	var rng := instance.rng
+	for i in 26:
+		var spread := Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.55
+		instance.toss(at + spread * 0.15, dir * rng.randf_range(3.0, 5.5) + Vector3.UP * 1.6 + spread, rng.randf_range(0.05, 0.15))
+
+
 func toss(at: Vector3, speed: Vector3, size: float) -> void:
 	put(at, speed, size, 3.0, 0)
 

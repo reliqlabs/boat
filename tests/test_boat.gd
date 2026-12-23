@@ -14,6 +14,7 @@ func check(ok: bool, msg: String) -> void:
 
 func _ready() -> void:
 	Sea.waves_enabled = false
+	Sea.storm_override = 0.0
 	await empty_boat_floats_level()
 	await centred_crew_is_stable()
 	await crew_on_one_side_sinks()
@@ -27,6 +28,8 @@ func _ready() -> void:
 	await jumping_rocks_small_boats()
 	await crew_to_windward_flattens_every_rig()
 	await a_crash_pitches_a_crowded_pram()
+	await fire_climbs_into_the_sails()
+	await water_puts_fire_out()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -256,3 +259,41 @@ func a_crash_pitches_a_crowded_pram() -> void:
 			return false)
 		check(over[0] > 60.0 if heads else over[0] < 45.0, "%d aboard, the crash tips it %.0f degrees" % [heads, over[0]])
 		wall.free()
+
+
+func fire_climbs_into_the_sails() -> void:
+	launch(Vector3.ZERO)
+	hoist_all()
+	boat.ignite(Vector3(0.0, boat.deck.floor_y, 0.0), 0.5)
+	await run(4.0)
+	check(boat.sail_fires[0] > 0.0, "a fire on deck catches the sail above it")
+	await run(30.0)
+	check(boat.sail_burnt[0] == 1.0 and boat.sail_fires[0] == 0.0, "the sail burns away, %.2f" % boat.sail_burnt[0])
+	launch(Vector3.ZERO)
+	hoist_all()
+	boat.sail_fires[0] = 0.5
+	boat.hoist_targets.fill(0.0)
+	await run(3.0)
+	check(boat.sail_fires[0] == 0.0 and boat.sail_burnt[0] < 0.5, "a lowered sail smothers")
+
+
+func water_puts_fire_out() -> void:
+	launch(Vector3.ZERO)
+	hoist_all()
+	boat.ignite(Vector3.ZERO, 0.5)
+	boat.sail_fires[0] = 0.6
+	var buckets := 0
+	while boat.douse():
+		buckets += 1
+	check(not boat.ablaze() and buckets >= 5, "enough buckets put out hull and sails, %d" % buckets)
+	boat.ignite(Vector3.ZERO, 0.5)
+	boat.extra_loads.append([Vector3(boat.deck.half_width, 0.3, 0.0), 260.0])
+	await run(6.0, func() -> bool: return boat.fire == 0.0)
+	check(boat.fire == 0.0, "so does a sea that comes in over the side, %.2f with %.0f kg aboard" % [boat.fire, boat.bilge])
+	Sea.storm_override = 0.7
+	launch(Vector3.ZERO)
+	boat.ignite(Vector3.ZERO, 0.5)
+	await run(10.0)
+	check(boat.fire < 0.5, "heavy rain holds a fire down, %.2f" % boat.fire)
+	check(boat.bilge > 1.0, "and has to be bailed, %.1f kg" % boat.bilge)
+	Sea.storm_override = 0.0

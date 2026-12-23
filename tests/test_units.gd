@@ -13,6 +13,9 @@ func _ready() -> void:
 	test_rig()
 	test_deck()
 	test_sea()
+	test_storms()
+	test_great_seas()
+	test_lightning()
 	test_world()
 	test_day()
 	test_no_free_jump_from_a_post()
@@ -66,7 +69,7 @@ func test_sea() -> void:
 		Sea.time = t
 		var h: float = Sea.height(10, 20)
 		check(h == Sea.height(10, 20), "height is deterministic")
-		check(absf(h) <= 0.58 * Sea.MAX_WAVES, "height %f in range" % h)
+		check(absf(h) <= 0.58 * Sea.MAX_WAVES + 1.3 * Sea.SWELL_SIZE, "height %f in range" % h)
 		var speed: float = Sea.wind(Vector3.ZERO).length()
 		check(speed >= 0.5 and speed <= 25.0, "wind speed %f in range" % speed)
 
@@ -564,3 +567,71 @@ func check_doll(f: Figure, floor_y: float) -> void:
 		check(absf(elbow.distance_to(points[k + Ragdoll.HAND]) / (f.arm / 2.0) - 1.0) < 0.05, "the forearm keeps its length")
 		check(absf(knee.distance_to(f.thighs[i].global_position) / (f.leg / 2.0) - 1.0) < 0.05, "the thigh keeps its length")
 		check(absf(knee.distance_to(points[k + Ragdoll.FOOT]) / (f.leg / 2.0) - 1.0) < 0.05, "the shin keeps its length")
+
+
+func test_storms() -> void:
+	Sea.configure(7)
+	var worst := 0.0
+	for spell in 12:
+		var peak := 0.0
+		for s in range(0, int(Sea.SPELL), 5):
+			var bad: float = Sea.storm_at(spell * Sea.SPELL + s)
+			check(bad >= 0.0 and bad <= 1.0, "storm %f in range" % bad)
+			check(bad == 0.0 or s >= 150, "every spell starts fair")
+			peak = maxf(peak, bad)
+		check(peak >= 0.45, "every spell brings some weather, worst %.2f" % peak)
+		worst = maxf(worst, peak)
+	check(worst > 0.95, "and some bring a thunderstorm, worst %.2f" % worst)
+	var before: float = Sea.storm_at(1234.0)
+	Sea.configure(7)
+	check(before == Sea.storm_at(1234.0), "the same seed brings the same weather")
+
+
+func test_great_seas() -> void:
+	Sea.time = 100.0
+	Sea.storm_override = 0.0
+	check(Sea.current(Vector3.ZERO) == Vector3.ZERO, "still water in fair weather")
+	Sea.storm_override = 1.0
+	check(Sea.wave_scale() > 1.0, "a storm raises the sea")
+	var down: Vector2 = Sea.waves[0][0]
+	var top := -INF
+	var breaks := 0
+	for across in 40:
+		var last := INF
+		for step in 400:
+			var at := down * step * 0.5 + down.orthogonal() * across * 12.0
+			var sea: Vector2 = Sea.swell(at)
+			check(last == INF or absf(sea.x - last) < 0.12, "the great seas have no cliffs, a step of %.2f" % absf(sea.x - last))
+			last = sea.x
+			top = maxf(top, sea.x)
+			breaks += int(sea.y > 0.5)
+	check(top > 0.9, "they stand tall, %.2f" % top)
+	check(breaks > 160 and breaks < 3200, "some of them break, %d of 16000 spots" % breaks)
+	for step in 4000:
+		var at := Vector3(down.x, 0.0, down.y) * step * 0.5
+		if Sea.swell(Vector2(at.x, at.z)).y > 0.9:
+			check(Sea.current(at).dot(Vector3(down.x, 0.0, down.y)) > 3.0, "a breaking crest carries all before it downwind")
+			break
+	Sea.storm_override = null
+
+
+func test_lightning() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var fire := PierFire.new()
+	add_child(fire)
+	fire.reset()
+	var boat := Boat.new(Fleet.KETCH)
+	add_child(boat)
+	boat.reset(Transform3D(Basis.IDENTITY, Vector3(5000, 0.2, 5000)))
+	boat.hoists.fill(1.0)
+	var weather := Weather.new()
+	add_child(weather)
+	var hit := weather.tallest(boat.global_position + Vector3(20, 0, 0))
+	check(hit.boat == boat and hit.mast == 0, "lightning takes the tallest mast around")
+	check(weather.tallest(boat.global_position + Vector3(60, 0, 0)).boat == null, "but not one far off")
+	boat.strike(0)
+	check(boat.fire >= Boat.STRUCK and boat.sail_fires[0] > 0.0 and boat.sail_fires[1] == 0.0, "it sets fire to the boat and the sails on that mast")
+	for node in get_children():
+		node.free()

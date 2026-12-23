@@ -23,7 +23,8 @@ var vane := Node3D.new()
 var board: MeshInstance3D
 var bilge: MeshInstance3D
 var flames := Flames.new(90, 90, 16.0)
-var paints: Array[StandardMaterial3D] = []
+var sail_flames := {}  # sail -> Flames, once it has caught
+var paints: Array[ShaderMaterial] = []  # of the hull and spars
 
 
 func _ready() -> void:
@@ -31,7 +32,7 @@ func _ready() -> void:
 	var size := boat.size
 	var deck := boat.deck
 	var from_seed: int = hash(boat.spec.name) + boat.id
-	var hull := Blocks.new(from_seed)
+	var hull := Blocks.new(from_seed, true)
 	plank_hull(hull, deck)
 	for mast: Vector2 in boat.spec.masts:
 		var thick := 0.07 + 0.03 * size
@@ -47,7 +48,7 @@ func _ready() -> void:
 	for i in boat.spec.sails.size():
 		build_sail(i, from_seed + 10 + i)
 
-	var blade := Blocks.new(from_seed + 1)
+	var blade := Blocks.new(from_seed + 1, true)
 	blade.lay(Vector3(0.05, 0.9 * size, 0.16 * size), Vector3(0, -0.35, 0.08) * size, blade.pick(PLANKS))
 	blade.lay(Vector3(0.05, 0.8 * size, 0.16 * size), Vector3(0, -0.32, 0.24) * size, blade.pick(PLANKS))
 	blade.lay(Vector3(0.06, 0.06, 0.8 * size), Vector3(0, deck.gunwale_y + 0.1, -0.4 * size), SPAR)
@@ -55,11 +56,11 @@ func _ready() -> void:
 	blade.build(rudder)
 
 	pivot(vane, Vector3(0, boat.spec.masts[0].y + 0.1, boat.spec.masts[0].x))
-	var pennant := Blocks.new(from_seed + 4)
+	var pennant := Blocks.new(from_seed + 4, true)
 	pennant.lay(Vector3(0.03, 0.16, 0.5), Vector3(0, 0, 0.27), Color(0.85, 0.2, 0.12))
 	pennant.build(vane)
 
-	var keel := Blocks.new(from_seed + 2)
+	var keel := Blocks.new(from_seed + 2, true)
 	for k in 2:
 		keel.lay(Vector3(0.05, 0.9 * size, 0.19 * size), Vector3(0, 0, (k - 0.5) * 0.18 * size), keel.pick(PLANKS))
 	board = keel.build(self, Vector3(0, 0, boat.spec.board))
@@ -69,8 +70,9 @@ func _ready() -> void:
 	bilge = pool.build(self)
 	add_child(flames)
 	for node in find_children("*", "MeshInstance3D", true, false):
-		if node != bilge:
+		if node != bilge and not node in cloths:
 			paints.append(node.material_override)
+			node.material_override.set_shader_parameter("reach", boat.spec.length)
 
 
 func pivot(node: Node3D, at: Vector3) -> void:
@@ -128,13 +130,17 @@ func build_sail(i: int, from_seed: int) -> void:
 	pivot(swing, Vector3(0, s.low, z))
 	swings.append(swing)
 	if not boat.is_headsail(i):
-		var spar := Blocks.new(from_seed)
+		var spar := Blocks.new(from_seed, true)
 		var thick := 0.045 + 0.02 * boat.size
 		spar.lay(Vector3(thick, thick, s.foot * 1.03), Vector3(0, 0, s.foot / 2.0), SPAR, Basis.IDENTITY, 0.5)
 		spar.build(swing)
-	var cloth := Blocks.new(from_seed + 100)
+	var cloth := Blocks.new(from_seed + 100, true)
 	patchwork(cloth, s.foot, high, mast.x - z - 0.1 if boat.is_headsail(i) else 0.0)
 	cloths.append(cloth.build(swing))
+	# A sail burns from the foot up.
+	cloths[-1].material_override.set_shader_parameter("cloth", true)
+	cloths[-1].material_override.set_shader_parameter("fire_at", Vector3(0.0, 0.0, s.foot * 0.4))
+	cloths[-1].material_override.set_shader_parameter("reach", high)
 
 
 # Mismatched rectangles stitched into rows that narrow to a point.
@@ -163,7 +169,7 @@ func luff(angle: float) -> float:
 func _process(_delta: float) -> void:
 	for i in swings.size():
 		var up := boat.hoists[boat.spec.sails[i].mast]
-		cloths[i].visible = up > 0.02 and boat.burnt < 0.6
+		cloths[i].visible = up > 0.02 and boat.sail_burnt[i] < 1.0
 		cloths[i].scale.y = maxf(up, 0.02)
 		swings[i].rotation.y = luff(boat.angles[i])
 	rudder.rotation.y = boat.rudder
@@ -173,13 +179,37 @@ func _process(_delta: float) -> void:
 	board.position.y = (-0.7 + 0.8 * (1.0 - boat.board)) * boat.size
 	bilge.visible = boat.bilge > 1.0
 	bilge.position.y = lerpf(boat.deck.floor_y, boat.deck.gunwale_y, boat.bilge / boat.hydro.max_bilge)
-	for p in paints:
-		p.albedo_color = Color.WHITE.lerp(CHAR, minf(1.0, boat.burnt * 1.4))
 	burn()
 
 
 # The flames start where the lantern broke and spread to the whole hull.
 func burn() -> void:
 	var deck := boat.deck
+	var level: float = Sea.height(boat.global_position.x, boat.global_position.z)
+	for p in paints:
+		p.set_shader_parameter("fire", boat.fire)
+		p.set_shader_parameter("burnt", boat.burnt)
+		p.set_shader_parameter("fire_at", boat.fire_at)
+		p.set_shader_parameter("sea_level", level)
+	for i in cloths.size():
+		burn_sail(i, level)
 	flames.position = boat.fire_at.lerp(Vector3(0, deck.floor_y, 0), boat.fire)
 	flames.burn(boat.fire, Vector3(deck.half_width * 0.8, 0.05, deck.half_length * 0.85), boat.size)
+
+
+func burn_sail(i: int, level: float) -> void:
+	var s: Dictionary = boat.spec.sails[i]
+	var fire := boat.sail_fires[i]
+	var paint: ShaderMaterial = cloths[i].material_override
+	paint.set_shader_parameter("fire", fire)
+	paint.set_shader_parameter("burnt", boat.sail_burnt[i])
+	paint.set_shader_parameter("sea_level", level)
+	if fire > 0.0 and not sail_flames.has(i):
+		sail_flames[i] = Flames.new(60, 20, 12.0)
+		swings[i].add_child(sail_flames[i])
+	if sail_flames.has(i):
+		# The flames stand where the cloth is going.
+		var high: float = (s.get("high", boat.spec.masts[s.mast].y) - s.low) * boat.hoists[s.mast]
+		var front := lerpf(0.1, 0.8, boat.sail_burnt[i])
+		sail_flames[i].position = Vector3(0.0, high * front, s.foot * 0.4 * (1.0 - front))
+		sail_flames[i].burn(fire, Vector3(0.05, high * 0.16, s.foot * 0.45 * (1.0 - front)), 0.5 * boat.size)

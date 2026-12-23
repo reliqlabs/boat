@@ -7,14 +7,19 @@ var rng := RandomNumberGenerator.new()
 # Extra data stamped on every block added from now on; plants use it to move.
 var uv := Vector2.ZERO
 var uv2 := Vector2.ZERO
+var burns := false  # stamps each block with its centre instead, for burning.gdshader
 
 
-func _init(from_seed := 1) -> void:
+func _init(from_seed := 1, can_burn := false) -> void:
 	rng.seed = from_seed
+	burns = can_burn
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 
 func add(size: Vector3, at: Transform3D, color: Color) -> void:
+	if burns:
+		uv = Vector2(at.origin.x, at.origin.y)
+		uv2 = Vector2(at.origin.z, 0.0)
 	for axis in 3:
 		for side in [-1.0, 1.0]:
 			var out := Vector3.ZERO
@@ -57,7 +62,11 @@ static func paint() -> StandardMaterial3D:
 func build(parent: Node, at := Vector3.ZERO) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.mesh = st.commit()
-	node.material_override = paint()
+	if burns:
+		node.material_override = ShaderMaterial.new()
+		node.material_override.shader = preload("res://shaders/burning.gdshader")
+	else:
+		node.material_override = paint()
 	node.position = at
 	parent.add_child(node)
 	return node

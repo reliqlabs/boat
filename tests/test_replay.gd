@@ -1,7 +1,7 @@
 extends Node
 
-# Plays a fixed 40 s: a fleet in waves and wind with sails up, collisions, thrown gear, fire and a player on
-# scripted keys. tests/run.sh compares the printed hash between processes and frame rates. Two runs in one
+# Plays a fixed 40 s: a fleet in waves and wind with sails up, collisions, thrown gear, fire, a storm and a player
+# on scripted keys. tests/run.sh compares the printed hash between processes and frame rates. Two runs in one
 # process can differ once hulls touch, because Jolt orders contacts by body ids and reuses freed ones.
 
 const TICKS := 2400
@@ -68,6 +68,8 @@ func script_events(tick: int) -> void:
 		Boat.fleet[5].cast_off()
 		Boat.fleet[4].ignite(Vector3.ZERO)
 		PierFire.instance.light_at(world.dock_point(12.0, 0.0))
+	if tick == 1200:
+		Sea.storm_override = 0.95
 	if tick == 600:
 		for id: int in items.all.keys():
 			if items.all[id].boat == -1:
@@ -77,7 +79,7 @@ func script_events(tick: int) -> void:
 func snapshot() -> Array:
 	var state := [Sea.time, player.state, player.pos, player.yaw, player.vy, PierFire.instance.packed]
 	for b in Boat.fleet:
-		state.append_array([b.global_transform, b.linear_velocity, b.angular_velocity, b.bilge, b.burnt, b.rudder, b.angles])
+		state.append_array([b.global_transform, b.linear_velocity, b.angular_velocity, b.bilge, b.burnt, b.sail_burnt, b.rudder, b.angles])
 	for id: int in items.all:
 		state.append_array([id, items.all[id].boat, items.all[id].pos])
 	return state

@@ -140,7 +140,7 @@ func status_text(p: Player) -> String:
 		return "you drowned. %d." % ceili(p.dead_t)
 	if p.in_water:
 		return "you can't swim."
-	if p.is_on_boat() and p.boat.fire > 0.0:
+	if p.is_on_boat() and p.boat.ablaze():
 		return "fire."
 	return p.note if p.note_t > 0.0 else ""
 

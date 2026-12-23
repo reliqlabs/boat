@@ -13,11 +13,14 @@ const AMBIENT := [Color(0.035, 0.045, 0.085), Color(0.12, 0.10, 0.20), Color(0.3
 const SUNLIGHT := [Color.BLACK, Color.BLACK, Color(0.55, 0.12, 0.05), Color(1.0, 0.45, 0.18), Color(1.0, 0.76, 0.50), Color(1.0, 0.96, 0.88)]
 
 const HAZE := 0.0018  # fog density in air
+const DOWNPOUR := 0.0042  # and more of it in heavy rain
 const MURK := 0.075  # and under water, where you can see some 25 m
 const DEEP := Color(0.10, 0.42, 0.48)  # sea water in full light
 
 static var skylight := Color.WHITE  # ambient light now
 static var sunlight := Color.WHITE  # direct light now
+static var horizon := Color.WHITE
+static var to_sun := Vector3.UP
 
 var env := Environment.new()
 var dome := ShaderMaterial.new()
@@ -64,7 +67,7 @@ func _process(_delta: float) -> void:
 	var height := sun_height(now)
 	# Turning about the tilted axis carries the sun from +X at dawn to -X at dusk.
 	var turn := Basis(Vector3.RIGHT, TILT) * Basis(Vector3.BACK, (now - 6.0) / 24.0 * TAU)
-	var to_sun := turn * Vector3.RIGHT
+	to_sun = turn * Vector3.RIGHT
 	sun.basis = Basis.looking_at(-to_sun, Vector3.BACK)
 	moon.basis = Basis.looking_at(to_sun, Vector3.BACK)
 	sunlight = blend(SUNLIGHT, height)
@@ -73,17 +76,25 @@ func _process(_delta: float) -> void:
 	moon.visible = height < 0.0
 	moon.light_energy = 0.14 * smoothstep(0.0, -0.2, height)
 
-	var horizon := blend(HORIZON, height)
+	# Cloud takes the colour out of everything, and lightning puts light back for a moment.
+	var gloom: float = Sea.cloud()
+	var dull := blend(AMBIENT, height)
+	dull = Color(0.50, 0.54, 0.58) * dull.get_luminance()
+	sunlight = sunlight * (1.0 - 0.78 * gloom)
+	sun.light_color = sunlight
+	moon.light_energy *= 1.0 - 0.8 * gloom
+	var bolt := Color(0.55, 0.60, 0.80) * Weather.flash
+	horizon = blend(HORIZON, height).lerp(dull, 0.9 * gloom) + bolt * 0.6
 	dome.set_shader_parameter("horizon", horizon)
-	dome.set_shader_parameter("zenith", blend(ZENITH, height))
+	dome.set_shader_parameter("zenith", blend(ZENITH, height).lerp(dull * 0.7, 0.9 * gloom) + bolt * 0.6)
 	dome.set_shader_parameter("sunlight", sun.light_color)
 	dome.set_shader_parameter("to_sun", to_sun)
 	dome.set_shader_parameter("night", smoothstep(-0.02, -0.25, height))
-	skylight = blend(AMBIENT, height)
+	skylight = blend(AMBIENT, height).lerp(dull * 1.25, 0.8 * gloom) + bolt
 	env.ambient_light_color = skylight
 	var camera := get_viewport().get_camera_3d()
 	var under: bool = camera != null and Sea.covers(camera.global_position)
-	env.fog_density = MURK if under else HAZE
+	env.fog_density = MURK if under else HAZE + DOWNPOUR * Sea.rain()
 	env.fog_light_color = DEEP * skylight if under else horizon
 	env.fog_sky_affect = 1.0 if under else 0.0
 	env.fog_sun_scatter = 0.0 if under else 0.25
