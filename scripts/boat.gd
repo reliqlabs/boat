@@ -7,6 +7,7 @@ const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind 
 const JIB_MIN := deg_to_rad(10.0)
 const JIB_MAX := deg_to_rad(80.0)
 const HOIST_TIME := 2.0
+const REEF := 0.6
 const STOCKY_RATE := 1.7
 const LINE_REACH := 4.0  # m from a cleat to the pier
 const SHOVE := 0.6  # m/s
@@ -265,6 +266,16 @@ func cast_off() -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func req_station(station: String) -> void:
+	work_post(station, false)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func req_reef(station: String) -> void:
+	if station.begins_with("halyard:"):
+		work_post(station, true)
+
+
+func work_post(station: String, reef: bool) -> void:
 	var p := caller()
 	if not p or not places.has(station) or places[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
 		return
@@ -274,7 +285,11 @@ func req_station(station: String) -> void:
 			board_target = 1.0 - board_target
 		"halyard":
 			var mast := station.get_slice(":", 1).to_int()
-			hoist_targets[mast] = 1.0 - hoist_targets[mast]
+			var target := hoist_targets[mast]
+			if reef:
+				hoist_targets[mast] = 1.0 if is_equal_approx(target, REEF) else REEF
+			else:
+				hoist_targets[mast] = 0.0 if target > 0.0 else 1.0
 			hoist_rates[mast] = STOCKY_RATE if p.stocky else 1.0
 		"moor":
 			if moored:
@@ -288,7 +303,6 @@ func req_station(station: String) -> void:
 				stations[station] = p.peer
 
 
-# What pressing E at a post would do.
 func post_prompt(station: String) -> String:
 	var part := station.get_slice(":", 0)
 	var index := station.get_slice(":", 1).to_int()
@@ -301,7 +315,10 @@ func post_prompt(station: String) -> String:
 			return "e  cast off" if moored else "e  moor"
 		"halyard":
 			var here: Array = spec.sails.filter(func(s: Dictionary) -> bool: return s.mast == index).map(func(s: Dictionary) -> String: return s.name)
-			return "e  %s %s" % ["lower" if hoists[index] > 0.5 else "raise", ", ".join(here)]
+			var up := hoist_targets[index] if is_multiplayer_authority() else hoists[index]
+			if up <= 0.05:
+				return "e  raise %s   r  reefed" % ", ".join(here)
+			return "e  lower %s   r  %s" % [", ".join(here), "full sail" if absf(up - REEF) <= 0.05 else "reef"]
 		"sheet":
 			return "e  %s sheet" % spec.sails[index].name
 		_:
@@ -558,9 +575,10 @@ func push_sail(i: int) -> Vector3:
 	var top: float = s.get("high", mast.y)
 	var angle := angles[i]
 	var out: float = CE_AFT * s.foot
-	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP), foot_z + cos(angle) * out))
+	var up := hoists[s.mast]
+	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP * up), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
-	var cloth: float = s.area * hoists[s.mast] * (1.0 - sail_burnt[i])
+	var cloth: float = s.area * up * (1.0 - sail_burnt[i])
 	var force := Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL)
 	pulls[i] = force.length()
 	apply_force(global_basis * force, p - global_position)

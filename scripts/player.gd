@@ -332,6 +332,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_E:
 				interact()
+			KEY_R:
+				if aim.begins_with("halyard:") and not is_flying():
+					boat.req_reef.rpc_id(1, aim)
 			KEY_SPACE:
 				jump()
 			KEY_G:

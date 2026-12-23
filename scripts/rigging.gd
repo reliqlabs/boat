@@ -69,7 +69,9 @@ func draw(shown: PackedFloat32Array) -> void:
 
 # N of wind on each m2 of a sail.
 func strain(i: int) -> float:
-	return boat.pulls[i] / boat.spec.sails[i].area
+	var s: Dictionary = boat.spec.sails[i]
+	var area: float = s.area * boat.hoists[s.mast]
+	return boat.pulls[i] / area if area > 0.0 else 0.0
 
 
 func post(station: String) -> Vector3:

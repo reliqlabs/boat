@@ -18,6 +18,7 @@ const POST_COLORS := {
 var boat: Boat
 var swings: Array[Node3D] = []  # one per sail, turning on its mast or stay
 var cloths: Array[MeshInstance3D] = []
+var rolls: Array[MeshInstance3D] = []
 var rudder := Node3D.new()
 var vane := Node3D.new()
 var board: MeshInstance3D
@@ -137,6 +138,17 @@ func build_sail(i: int, from_seed: int) -> void:
 		var thick := 0.045 + 0.02 * boat.size
 		spar.lay(Vector3(thick, thick, s.foot * 1.03), Vector3(0, 0, s.foot / 2.0), SPAR, Basis.IDENTITY, 0.5)
 		spar.build(swing)
+		var roll := Blocks.new(from_seed + 200, true)
+		var piece: float = s.foot / 6.0
+		var width := thick * 3.0
+		for k in 6:
+			var at := Vector3(0, width / 2.0, (k + 0.5) * piece)
+			roll.lay(Vector3(width, width, piece * 1.04), at, roll.pick(CLOTH))
+			if k == 1 or k == 4:
+				roll.lay(Vector3(width * 1.12, width * 1.12, 0.03), at, Rigging.WIRE)
+		rolls.append(roll.build(swing, Vector3.UP * thick / 2.0))
+	else:
+		rolls.append(null)
 	var cloth := Blocks.new(from_seed + 100, true)
 	patchwork(cloth, s.foot, high, mast.x - z - 0.1 if boat.is_headsail(i) else 0.0)
 	cloths.append(cloth.build(swing))
@@ -175,6 +187,11 @@ func _process(_delta: float) -> void:
 		var up := boat.hoists[boat.spec.sails[i].mast]
 		cloths[i].visible = up > 0.02 and boat.sail_burnt[i] < 1.0
 		cloths[i].scale.y = maxf(up, 0.02)
+		var roll := rolls[i]
+		if roll:
+			roll.visible = up < 1.0 and boat.sail_burnt[i] < 1.0
+			if roll.visible:
+				roll.scale = Vector3(1.0 - up, 1.0 - up, 1.0)
 		shown.append(luff(boat.angles[i]))
 		swings[i].rotation.y = shown[i]
 	rudder.rotation.y = boat.rudder

@@ -27,6 +27,8 @@ func _ready() -> void:
 	await fire_sinks_the_boat()
 	await jumping_rocks_small_boats()
 	await crew_to_windward_flattens_every_rig()
+	halyard_sets_one_mast()
+	await reefing_tames_a_blow()
 	await a_crash_pitches_a_crowded_pram()
 	await fire_climbs_into_the_sails()
 	await water_puts_fire_out()
@@ -44,9 +46,9 @@ func launch(wind: Vector3, kind := Fleet.DINGHY) -> void:
 	add_child(boat)
 
 
-func hoist_all() -> void:
-	boat.hoists.fill(1.0)
-	boat.hoist_targets.fill(1.0)
+func hoist_all(up := 1.0) -> void:
+	boat.hoists.fill(up)
+	boat.hoist_targets.fill(up)
 
 
 # Steps the simulation, stopping early once done() is true.
@@ -210,6 +212,25 @@ func jumping_rocks_small_boats() -> void:
 	check(rolls[Fleet.SCHOONER] < 3.0, "the schooner hardly notices, %.1f deg" % rolls[Fleet.SCHOONER])
 
 
+func mean_heel(kind: int, side: float, seconds: float) -> float:
+	for i in boat.trims.size():
+		boat.trims[i] = deg_to_rad(45)
+		if boat.is_headsail(i):
+			boat.sides[i] = 1
+	for i in [2, 6, 10][kind - 1]:
+		boat.extra_loads.append([Vector3(side * boat.deck.half_width, boat.deck.floor_y + 0.45, 0.3 * i - 0.5), CREW])
+	var sum := [0.0, 0]
+	await run(seconds, func() -> bool:
+		# A steady helmsman.
+		var f := -boat.global_basis.z
+		boat.stations["tiller"] = 1
+		boat.rudder = clampf(Vector2(f.x, f.z).angle_to(Vector2(0, -1)) * 1.5, -0.6, 0.6)
+		sum[0] += rad_to_deg(atan2(-boat.global_basis.x.y, boat.global_basis.y.y))
+		sum[1] += 1
+		return boat.sunk)
+	return sum[0] / sum[1]
+
+
 # On a beam reach under full sail, weight to windward must stand every boat up straighter.
 func crew_to_windward_flattens_every_rig() -> void:
 	for kind in [Fleet.DINGHY, Fleet.KETCH, Fleet.SCHOONER]:
@@ -217,25 +238,45 @@ func crew_to_windward_flattens_every_rig() -> void:
 		for side in [0.0, -0.5]:
 			launch(Vector3(6, 0, 0), kind)
 			hoist_all()
-			for i in boat.trims.size():
-				boat.trims[i] = deg_to_rad(45)
-				if boat.is_headsail(i):
-					boat.sides[i] = 1
-			for i in [2, 6, 10][kind - 1]:
-				boat.extra_loads.append([Vector3(side * boat.deck.half_width, boat.deck.floor_y + 0.45, 0.3 * i - 0.5), CREW])
-			var sum := [0.0, 0]
-			await run(20.0, func() -> bool:
-				# A steady helmsman.
-				var f := -boat.global_basis.z
-				boat.stations["tiller"] = 1
-				boat.rudder = clampf(Vector2(f.x, f.z).angle_to(Vector2(0, -1)) * 1.5, -0.6, 0.6)
-				sum[0] += rad_to_deg(atan2(-boat.global_basis.x.y, boat.global_basis.y.y))
-				sum[1] += 1
-				return boat.sunk)
-			heel.append(sum[0] / sum[1])
+			heel.append(await mean_heel(kind, side, 20.0))
 			check(not boat.sunk, "the %s stays up in force 4" % boat.spec.name)
 		check(heel[0] > 1.0 and heel[1] < heel[0] - 1.0, "%s: heel %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])
 		print("%s heel in 6 m/s: %.1f centred, %.1f hiked out" % [boat.spec.name, heel[0], heel[1]])
+
+
+func halyard_sets_one_mast() -> void:
+	launch(Vector3.ZERO, Fleet.KETCH)
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	player.to_boat(boat, Player.ABOARD, Vector3(0, boat.deck.floor_y, boat.spec.masts[0].x))
+	boat.req_reef("halyard:1")
+	boat.req_reef("halyard:0")
+	check(is_equal_approx(boat.hoist_targets[0], Boat.REEF) and boat.hoist_targets[1] == 0.0, "r raises only the mast in reach to a reef")
+	boat.req_reef("halyard:0")
+	check(boat.hoist_targets[0] == 1.0, "r shakes out the reef")
+	boat.req_reef("halyard:0")
+	check(is_equal_approx(boat.hoist_targets[0], Boat.REEF), "r reefs a full sail")
+	boat.req_station("halyard:0")
+	check(boat.hoist_targets[0] == 0.0, "e lowers a reefed sail")
+	boat.req_station("halyard:0")
+	check(boat.hoist_targets[0] == 1.0, "e raises full sail")
+	player.free()
+	world.free()
+
+
+func reefing_tames_a_blow() -> void:
+	for kind in [Fleet.DINGHY, Fleet.KETCH]:
+		var heel := []
+		for up: float in [1.0, Boat.REEF]:
+			launch(Vector3(11, 0, 0), kind)
+			hoist_all(up)
+			heel.append(await mean_heel(kind, -0.5, 15.0))
+		check(not boat.sunk and not capsized(), "the reefed %s stays up in 11 m/s" % boat.spec.name)
+		check(heel[1] <= heel[0] - 3.0, "%s: heel %.1f full, %.1f reefed" % [boat.spec.name, heel[0], heel[1]])
 
 
 # Stopped dead at the keel, a hull with people standing in it goes over its bow; an empty one does not.
