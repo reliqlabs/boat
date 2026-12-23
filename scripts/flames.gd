@@ -29,7 +29,7 @@ func _init(tongue_count: int, puff_count: int, glow_range: float) -> void:
 	soot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	# Black at the fire, grey, then white as it thins, and gone as haze.
 	var fade := Gradient.new()
-	fade.offsets = [0.0, 0.035, 0.09, 0.18, 0.34, 0.6, 1.0]
+	fade.offsets = [0.0, 0.025, 0.06, 0.11, 0.2, 0.42, 1.0]
 	fade.colors = [Color(0.08, 0.07, 0.07), Color(0.20, 0.19, 0.19), Color(0.36, 0.35, 0.35), Color(0.55, 0.54, 0.54, 0.95), Color(0.78, 0.77, 0.78, 0.75), Color(0.92, 0.92, 0.94, 0.38), Color(0.97, 0.97, 1.0, 0.0)]
 	set_up(smoke, puff_count, SMOKE_LIFE, 1.0, soot, fade)
 	smoke.mesh = puff()
