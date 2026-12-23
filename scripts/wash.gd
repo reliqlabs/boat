@@ -210,5 +210,5 @@ func settle(eye: Vector3, dt: float) -> void:
 				speeds[i] = Vector3(speeds[i].x, 0.0, speeds[i].z) * 0.25
 		spots[i] = at
 		# Nothing right in front of the eyes, where a block would fill the view.
-		var size := sizes[i] * clampf(left[i] / 0.7, 0.0, 1.0) * smoothstep(0.8, 2.0, at.distance_to(eye))
+		var size := sizes[i] * clampf(left[i] / 0.7, 0.0, 1.0) * smoothstep(0.8, 2.0 + 8.0 * sizes[i], at.distance_to(eye))
 		multi.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(size, size * (0.45 if afloat[i] else 1.0), size)), at))
