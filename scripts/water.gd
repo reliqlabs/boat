@@ -175,6 +175,7 @@ func _process(_delta: float) -> void:
 		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
 	var under: bool = Sea.covers(eye)
 	var breeze: float = Sea.base_speed()
+	var lee_run: Vector2 = Sea.run()
 	var rain: float = Sea.rain()
 	var k := TAU / Sea.SWELL_LENGTH
 	for paint in paints:
@@ -186,6 +187,9 @@ func _process(_delta: float) -> void:
 		paint.set_shader_parameter("breeze", breeze)
 		paint.set_shader_parameter("gust_map", gust_map)
 		paint.set_shader_parameter("gust_area", gust_area)
+		paint.set_shader_parameter("hill_count", Sea.hills.size())
+		paint.set_shader_parameter("hills", Sea.hills)
+		paint.set_shader_parameter("lee_run", lee_run)
 		paint.set_shader_parameter("rain", rain)
 		paint.set_shader_parameter("swell_run", Vector4(run.x, run.y, k, Sea.swell_now))
 		paint.set_shader_parameter("swell_beat", Vector2(sqrt(9.8 * k), Sea.topples_at))

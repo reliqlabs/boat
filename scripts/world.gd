@@ -64,12 +64,14 @@ func _exit_tree() -> void:
 	if instance == self:
 		instance = null
 		Sea.harbour = Vector2.INF
+		Sea.hills.clear()
 
 
 func generate(run_seed: int) -> void:
 	for c in get_children():
 		c.free()
 	islands.clear()
+	Sea.hills.clear()
 	sea_beds.clear()
 	sections.clear()
 	var rng := RandomNumberGenerator.new()
@@ -90,6 +92,7 @@ func generate(run_seed: int) -> void:
 		isl.pier_start = isl.pos + isl.out * 0.85 * shore
 		isl.pier_end = isl.pos + isl.out * (shore + (DOCK_REACH if i == 0 else PIER_REACH))
 		islands.append(isl)
+		Sea.hills.append(Vector4(isl.pos.x, isl.pos.y, isl.r, isl.h))
 		if i == 0:
 			Sea.harbour = isl.pos + isl.out * (shore + DOCK_REACH / 2.0)
 		build_land(isl)

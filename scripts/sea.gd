@@ -16,11 +16,15 @@ const SWELL_LENGTH := 62.0  # m between the great seas of a storm
 const SWELL_SIZE := 2.3  # m above and below the level
 const SURF := 0.55  # how fast water tumbles in a breaking crest, as a share of the wave's own speed
 const HARBOUR := Vector3(40.0, 130.0, 0.3)  # calm within x m of the dock, open sea beyond y m, waves cut to z
+const LEE_REACH := 9.0  # hill heights for the shelter to fade to 1/e
+const LEE_DEPTH := 0.7  # most wind a hill can block, as a share of the open wind
+const LEE_SPREAD := 0.1  # metres wider on each side per metre downwind
 
 var time := 0.0:
 	set(value):
 		time = value
 		_scale = -1.0
+		_run = Vector2.ZERO
 var _scale := -1.0
 var swell_now := 0.0  # m, SWELL_SIZE as far as the storm has raised it
 var topples_at := 1.0  # how high a stretch of crest must stand to topple
@@ -32,6 +36,8 @@ var storm_override = null:  # 0 to 1, or null
 var wind_override = null  # Vector3 or null
 var waves_enabled := true
 var harbour := Vector2.INF  # centre of the starting dock, set by World
+var hills := PackedVector4Array()  # x, z, radius, height
+var _run := Vector2.ZERO
 var prevailing := 0.0  # rad, direction the air moves toward, in the XZ plane
 var waves: Array[Array] = []  # [dir: Vector2, k: float, omega: float, amp: float, phase: float]
 # The same by column, for heights(); _turns is how far each wave has turned by now, rad.
@@ -65,6 +71,7 @@ func configure(new_seed: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = run_seed
 	prevailing = rng.randf() * TAU
+	_run = Vector2.ZERO
 	var noises := [[n_speed, 0.004], [n_dir, 0.003], [n_gust, 0.012]]
 	for i in noises.size():
 		var noise: FastNoiseLite = noises[i][0]
@@ -209,12 +216,44 @@ func shelter(at: Vector2) -> float:
 	return lerpf(HARBOUR.z, 1.0, smoothstep(HARBOUR.x, HARBOUR.y, at.distance_to(harbour)))
 
 
+func run() -> Vector2:
+	if _run == Vector2.ZERO:
+		_run = Vector2.from_angle(prevailing + deg_to_rad(40.0) * n_dir.get_noise_1d(time))
+	return _run
+
+
+# The share of wind left in the lee of the islands. shaders/sea.gdshaderinc draws the same.
+func lee(at: Vector2) -> float:
+	var down := run()
+	var left := 1.0
+	for hill in hills:
+		var off := at - Vector2(hill.x, hill.y)
+		var along := off.dot(down)
+		var radius := hill.z
+		if along < -radius:
+			continue
+		var behind := maxf(along - radius, 0.0)
+		var reach := LEE_REACH * hill.w
+		if behind > 4.0 * reach:
+			continue
+		var aside := absf(off.cross(down))
+		var width := radius + LEE_SPREAD * maxf(along, 0.0)
+		if aside >= 1.1 * width:
+			continue
+		var front := smoothstep(-radius, 0.3 * radius, along)
+		var side := 1.0 - smoothstep(0.6, 1.1, aside / width)
+		var tail := exp(-behind / reach)
+		left *= 1.0 - LEE_DEPTH * hill.w / (hill.w + 10.0) * front * side * tail
+	return left
+
+
 func wind(p: Vector3) -> Vector3:
 	if wind_override != null:
 		return wind_override
-	var d0 := prevailing + deg_to_rad(40.0) * n_dir.get_noise_1d(time)
+	var at := Vector2(p.x, p.z)
 	# Gusts drift along the fixed prevailing direction; a turning one would race far from the origin.
-	var adv := Vector2(p.x, p.z) - Vector2.from_angle(prevailing) * 6.0 * time
+	var adv := at - Vector2.from_angle(prevailing) * 6.0 * time
 	var gust := 1.0 + 0.35 * n_gust.get_noise_3d(adv.x, adv.y, time * 3.0)
 	var puff := deg_to_rad(12.0) * n_gust.get_noise_3d(adv.y + 1000.0, adv.x, time * 3.0)
-	return Vector3(cos(d0 + puff), 0.0, sin(d0 + puff)) * base_speed() * gust
+	var dir := run().rotated(puff)
+	return Vector3(dir.x, 0.0, dir.y) * base_speed() * gust * lee(at)

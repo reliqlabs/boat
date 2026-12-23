@@ -11,6 +11,9 @@ uniform sampler2D bed : filter_linear, repeat_disable;
 uniform vec4 coast; // island centre x, z, sea bed cell, land block
 uniform sampler2D gust_map : filter_linear, repeat_disable;
 uniform vec4 gust_area; // first texel centre x, z, span in m, sample time
+uniform int hill_count = 0;
+uniform vec4 hills[12]; // centre x, z, radius and height
+uniform vec2 lee_run;
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
 // The inside of each floating hull is cut out of the sea, or it would show in the cockpit.
@@ -20,13 +23,38 @@ uniform mat4 boat_inverse[MAX_BOATS];
 uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale and keel height
 uniform vec2 profile[6]; // Deck.PROFILE
 
-// Share of the mean wind, as in Sea.wind().
-float wind_here(vec2 at) {
+float lee(vec2 at) {
+	float left = 1.0;
+	for (int i = 0; i < hill_count; i++) {
+		vec4 hill = hills[i];
+		vec2 off = at - hill.xy;
+		float along = dot(off, lee_run);
+		float aside = abs(off.x * lee_run.y - off.y * lee_run.x);
+		float width = hill.z + 0.1 * max(along, 0.0);
+		if (along <= -hill.z || aside >= 1.1 * width) {
+			continue;
+		}
+		float behind = max(along - hill.z, 0.0);
+		float front = smoothstep(-hill.z, 0.3 * hill.z, along);
+		float side = 1.0 - smoothstep(0.6, 1.1, aside / width);
+		float tail = exp(-behind / (9.0 * hill.w));
+		left *= 1.0 - 0.7 * hill.w / (hill.w + 10.0) * front * side * tail;
+	}
+	return left;
+}
+
+// Gusts shimmer on coarse blocks. An island's lee is wide enough to keep.
+float wind_here(vec2 at, float block) {
+	float left = lee(at);
+	if (block >= 24.0) {
+		return left;
+	}
 	vec2 drift = wave_a[0].xy * (6.0 * (wind.w - gust_area.w));
 	vec2 uv = (at - gust_area.xy - drift) / gust_area.z + 0.5 / vec2(textureSize(gust_map, 0));
 	vec2 edge = abs(uv - 0.5);
 	float fade = 1.0 - smoothstep(0.4, 0.5, max(edge.x, edge.y));
-	return 1.0 + 0.35 * fade * (textureLod(gust_map, uv, 0.0).r * 2.0 - 1.0);
+	fade *= 1.0 - smoothstep(8.0, 24.0, block);
+	return left * (1.0 + 0.35 * fade * (textureLod(gust_map, uv, 0.0).r * 2.0 - 1.0));
 }
 
 // Share of the open sea's waves that reach a point, as in Sea.shelter().

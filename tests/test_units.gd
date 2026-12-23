@@ -18,6 +18,7 @@ func _ready() -> void:
 	test_great_seas()
 	test_lightning()
 	test_world()
+	test_islands_shelter()
 	test_day()
 	test_no_free_jump_from_a_post()
 	test_click_and_ahoy()
@@ -128,6 +129,37 @@ func test_world() -> void:
 		check(a.nearest_tie(at.origin, 4.0).is_finite(), "the %s can tie up at its berth" % spec.name)
 	a.free()
 	b.free()
+
+
+func test_islands_shelter() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var tallest: Dictionary = world.islands[0]
+	for isl: Dictionary in world.islands:
+		if isl.h > tallest.h:
+			tallest = isl
+	var centre: Vector2 = tallest.pos
+	var radius: float = tallest.r
+	var hill := Vector4(centre.x, centre.y, radius, tallest.h)
+	var hills := Sea.hills
+	check(hills.size() == world.islands.size() and hills.has(hill), "the wind sees the islands of this sea")
+	Sea.hills = PackedVector4Array([hill])
+	var down := Sea.run()
+	var shore := centre + down * radius
+	var at := shore + down * 40.0
+	var left := Sea.lee(at)
+	check(left > 0.3 and left < 0.8, "40 m off the lee shore, %.2f of the wind remains" % left)
+	check(Sea.lee(centre - down * (2.0 * radius)) == 1.0, "full wind upwind of the island")
+	check(Sea.lee(centre + down.orthogonal() * (2.0 * radius)) == 1.0, "full wind beside the island")
+	check(Sea.lee(shore + down * 1500.0) > 0.97, "the wind recovers far downwind")
+	var p := Vector3(at.x, 0.0, at.y)
+	var sheltered := Sea.wind(p)
+	Sea.hills.clear()
+	check(sheltered.is_equal_approx(Sea.wind(p) * left), "the lee reduces the local wind without turning it")
+	Sea.hills = hills
+	world.free()
+	check(Sea.hills.is_empty(), "the islands no longer shelter the sea after the world exits")
 
 
 func test_day() -> void:

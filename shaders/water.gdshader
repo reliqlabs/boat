@@ -85,10 +85,7 @@ void vertex() {
 		float id = float(INSTANCE_ID % 2);
 		centre += (vec2(hash(cell + 17.0 * id), hash(cell.yx + 31.0 + 11.0 * id)) - 0.5) * block;
 	}
-	float here = 1.0;
-	if (block <= 16.0) {
-		here = mix(wind_here(centre), 1.0, smoothstep(8.0, 24.0, block));
-	}
+	float here = wind_here(centre, block);
 	float local = breeze * here;
 	float open = open_sea(centre);
 	vec3 wave = waves(centre, block);
