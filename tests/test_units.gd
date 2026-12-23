@@ -27,6 +27,7 @@ func _ready() -> void:
 	test_lanterns_hang_slide_and_break()
 	test_momentum()
 	test_tumble()
+	test_rigging()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -635,3 +636,19 @@ func test_lightning() -> void:
 	check(boat.fire >= Boat.STRUCK and boat.sail_fires[0] > 0.0 and boat.sail_fires[1] == 0.0, "it sets fire to the boat and the sails on that mast")
 	for node in get_children():
 		node.free()
+
+
+func test_rigging() -> void:
+	for kind in Fleet.KINDS.size():
+		var boat := Boat.new(kind)
+		add_child(boat)
+		var ropes: Rigging = boat.get_node("Visuals").rigging
+		boat.trims[0] = 0.7
+		boat.pulls[0] = 60.0 * boat.spec.sails[0].area
+		check(ropes.sheet_sag(0, 0.7) < 0.01 and ropes.sheet_sag(0, -0.7) < 0.01, "a sheet that holds a full sail is straight")
+		boat.pulls[0] = 0.0
+		check(ropes.sheet_sag(0, 0.1) > 0.2, "the sheet of a sail that shakes hangs slack")
+		boat.hoists.fill(0.5)
+		ropes.draw(boat.angles)
+		check(ropes.used > 0 and ropes.used <= ropes.multimesh.instance_count, "every rope of a slack boat fits: %d" % ropes.used)
+		boat.free()

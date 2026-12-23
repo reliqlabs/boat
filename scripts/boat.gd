@@ -53,6 +53,7 @@ var net_rot := Quaternion.IDENTITY
 var rudder := 0.0  # blade angle, rad
 var trims := PackedFloat32Array()  # per sail: how far out its sheet lets it swing, rad
 var angles := PackedFloat32Array()  # per sail: where it is, rad
+var pulls := PackedFloat32Array()  # per sail: the wind's force on it, N
 var sides := PackedInt32Array()  # per sail, headsails only: -1 port sheet cleated, +1 starboard, 0 released
 var hoists := PackedFloat32Array()  # per mast: 0 sails down .. 1 up
 var board := 1.0  # 0 up .. 1 down
@@ -124,7 +125,7 @@ func _init(kind := Fleet.DINGHY) -> void:
 	var visuals := BoatVisuals.new()
 	visuals.name = "Visuals"
 	add_child(visuals)
-	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "hoists", "bilge", "aw_angle"]))
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "pulls", "hoists", "bilge", "aw_angle"]))
 	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sail_fires", "sail_burnt", "sunk"]))
 
 
@@ -159,6 +160,7 @@ func clear_state() -> void:
 	var count: int = spec.sails.size()
 	trims.resize(count)
 	angles.resize(count)
+	pulls.resize(count)
 	sides.resize(count)
 	sail_fires.resize(count)
 	sail_burnt.resize(count)
@@ -167,6 +169,7 @@ func clear_state() -> void:
 	for i in count:
 		trims[i] = JIB_MAX if is_headsail(i) else deg_to_rad(40.0)
 	angles.fill(0.0)
+	pulls.fill(0.0)
 	sides.fill(0)
 	hoists.resize(spec.masts.size())
 	hoist_targets.resize(spec.masts.size())
@@ -557,7 +560,9 @@ func push_sail(i: int) -> Vector3:
 	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
 	var cloth: float = s.area * hoists[s.mast] * (1.0 - sail_burnt[i])
-	apply_force(global_basis * Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL), p - global_position)
+	var force := Rig.plate_force(flow, angle, cloth, 1.225, Rig.SAIL)
+	pulls[i] = force.length()
+	apply_force(global_basis * force, p - global_position)
 	return flow
 
 

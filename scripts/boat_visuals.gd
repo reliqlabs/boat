@@ -25,6 +25,7 @@ var bilge: MeshInstance3D
 var flames := Flames.new(90, 90, 16.0)
 var sail_flames := {}  # sail -> Flames, once it has caught
 var paints: Array[ShaderMaterial] = []  # of the hull and spars
+var rigging: Rigging
 
 
 func _ready() -> void:
@@ -69,6 +70,8 @@ func _ready() -> void:
 	lanes(pool, deck, 0.0, [Color(0.10, 0.30, 0.42), Color(0.12, 0.34, 0.46)], 0.92)
 	bilge = pool.build(self)
 	add_child(flames)
+	rigging = Rigging.new(boat)
+	add_child(rigging)
 	for node in find_children("*", "MeshInstance3D", true, false):
 		if node != bilge and not node in cloths:
 			paints.append(node.material_override)
@@ -167,11 +170,13 @@ func luff(angle: float) -> float:
 
 
 func _process(_delta: float) -> void:
+	var shown := PackedFloat32Array()
 	for i in swings.size():
 		var up := boat.hoists[boat.spec.sails[i].mast]
 		cloths[i].visible = up > 0.02 and boat.sail_burnt[i] < 1.0
 		cloths[i].scale.y = maxf(up, 0.02)
-		swings[i].rotation.y = luff(boat.angles[i])
+		shown.append(luff(boat.angles[i]))
+		swings[i].rotation.y = shown[i]
 	rudder.rotation.y = boat.rudder
 	# The pennant hangs in a calm and flies straight out from force 3.
 	var breeze: float = Sea.wind(boat.global_position).length()
@@ -179,6 +184,7 @@ func _process(_delta: float) -> void:
 	board.position.y = (-0.7 + 0.8 * (1.0 - boat.board)) * boat.size
 	bilge.visible = boat.bilge > 1.0
 	bilge.position.y = lerpf(boat.deck.floor_y, boat.deck.gunwale_y, boat.bilge / boat.hydro.max_bilge)
+	rigging.draw(shown)
 	burn()
 
 
