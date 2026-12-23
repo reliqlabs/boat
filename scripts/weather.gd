@@ -146,6 +146,8 @@ func tallest(near: Vector3) -> Dictionary:
 		if b.sunk:
 			continue
 		for i in b.spec.masts.size():
+			if b.downed[i]:
+				continue
 			var top := b.to_global(Vector3(0.0, b.spec.masts[i].y, b.spec.masts[i].x))
 			if top.y > best.at.y and flat_distance(top, near) < PULL:
 				best = {at = top, boat = b, mast = i}

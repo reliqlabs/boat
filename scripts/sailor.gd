@@ -108,6 +108,9 @@ func watch(dt: float) -> void:
 		seen["bilge" + here] = wet
 		if changed("fire" + here, boat.ablaze()):
 			tell("fire aboard." if boat.ablaze() else "the fire is out.")
+		var broken := Lookout.broken(boat)
+		if changed("broken" + here, broken) and broken:
+			tell(broken)
 		if changed("heel" + here, snappedi(rad_to_deg(heeling()), 30)) and heeling() > deg_to_rad(20.0):
 			tell("she heels %d degrees." % roundi(rad_to_deg(heeling())))
 		if changed("over" + here, boat.global_basis.y.y < 0.3) and boat.global_basis.y.y < 0.3:
@@ -278,6 +281,8 @@ func reach_post(my: int, post: String) -> String:
 		return "you are not aboard a boat."
 	if boat.sunk:
 		return "she sank."
+	if boat.lost(post):
+		return boat.lost(post)
 	var holder: int = boat.stations.get(post, 0)
 	if holder != 0 and holder != peer:
 		return "%s has the %s." % [Lookout.called(holder), Lookout.post_name(boat, post)]
@@ -439,11 +444,13 @@ func set_lines(my: int, to: String) -> String:
 		return stop
 	if boat.moored != tied:
 		if tied and boat.find_ties().is_empty():
-			return "no pier within %d m of her ends." % roundi(Boat.LINE_REACH)
+			return "no pier within %d m of her ends, and too deep here for the anchor." % roundi(Boat.LINE_REACH)
 		boat.req_station.rpc_id(1, "moor")
 		if not await answered(my, func() -> bool: return boat.moored == tied):
 			return halted(my) if halted(my) else "the lines are stuck."
-	return "she is tied up." if tied else "she is cast off, shoved clear of the pier."
+	if boat.anchored():
+		return "she lies at anchor."
+	return "she is tied up." if tied else "she is free."
 
 
 # course returns the heading to steer, rad about Y.

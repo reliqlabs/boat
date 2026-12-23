@@ -766,6 +766,11 @@ func test_rigging() -> void:
 		boat.hoists.fill(0.5)
 		ropes.draw(boat.angles)
 		check(ropes.used > 0 and ropes.used <= ropes.multimesh.instance_count, "every rope of a slack boat fits: %d" % ropes.used)
+		boat.sides.fill(1)
+		boat.lines = [[Vector3.ZERO, Vector3(3, 0, 0), 4.0], [Vector3.ZERO, Vector3(-3, 0, 0), 4.0]]
+		boat.parted.fill(Boat.SHEET_GONE | Boat.STARBOARD_GONE)
+		ropes.draw(boat.angles)
+		check(ropes.used <= ropes.multimesh.instance_count, "with parted sheets and moorings too: %d" % ropes.used)
 		boat.free()
 
 

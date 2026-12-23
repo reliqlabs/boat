@@ -6,10 +6,12 @@ const SWING_WIND := 5.0  # m/s of apparent wind for full swing speed; light air 
 const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind is past this on the other
 const JIB_MIN := deg_to_rad(10.0)
 const JIB_MAX := deg_to_rad(80.0)
+const SHROUDS := deg_to_rad(85.0)  # as far out as they let a boom go
 const HOIST_TIME := 2.0
 const REEF := 0.6
 const STOCKY_RATE := 1.7
 const LINE_REACH := 4.0  # m from a cleat to the pier
+const ANCHOR_DEEP := 15.0  # m of water an anchor still finds the ground in
 const SHOVE := 0.6  # m/s
 const AIR := 1.225  # kg/m3
 const CE_UP := 0.36  # where a sail's force acts, as a share of its height and foot
@@ -36,6 +38,10 @@ const CLOUDBURST := 0.1  # kg/s of heavy rain on each m2 of boat
 const RAINED_IN := 0.15  # rain alone fills this share of the bilge
 const HOOK_UP := 1.6  # m above the deck
 const HOOK_OUT := 0.22  # m ahead of the mast, clear of the boom
+# In parted. A boom sail's only sheet counts as the port one.
+const SHEET_GONE := 1
+const STARBOARD_GONE := 2
+const BOOM_GONE := 4
 
 static var fleet: Array[Boat] = []
 
@@ -43,6 +49,7 @@ var id := 0  # index in fleet, the same on every peer
 var spec: Dictionary
 var deck: Deck
 var hydro: Hydro
+var damage: Damage
 var size: float  # length relative to the 3.8 m dinghy the rig is drawn for
 var hull_inertia: Vector3
 var wind_points := PackedVector3Array()  # hull, then each mast
@@ -71,6 +78,10 @@ var fire_at := Vector3.ZERO  # boat-local
 var burnt := 0.0  # 0 sound .. 1 burnt through
 var sail_fires := PackedFloat32Array()  # per sail, as fire
 var sail_burnt := PackedFloat32Array()  # 0 whole .. 1 gone
+var gaps := PackedFloat32Array()  # per point of hydro.gunwales: m of planks stove in below it
+var downed := PackedInt32Array()  # per mast: 1 once it has gone overboard
+var parted := PackedInt32Array()  # per sail: what holds it no more, see SHEET_GONE
+var lines := []  # moorings: [cleat (boat-local), tie (world), scope]. An anchor's tie lies on the sea bed.
 var sunk := false
 
 # Host only from here on.
@@ -78,7 +89,6 @@ var axis := {}  # station name -> input in [-1, 1]
 var board_target := 1.0
 var hoist_targets := PackedFloat32Array()
 var hoist_rates := PackedFloat32Array()  # set by the last person to pull each halyard
-var lines := []  # mooring lines: [cleat (boat-local), tie (world), scope]
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
 var knocked_at := {}  # peer id -> Sea.time
@@ -133,12 +143,15 @@ func _init(kind := Fleet.DINGHY) -> void:
 	linear_damp = 0.0
 	angular_damp_mode = DAMP_MODE_REPLACE
 	angular_damp = 0.0
+	contact_monitor = true
+	max_contacts_reported = 8
+	damage = Damage.new(self)
 	clear_state()
 	var visuals := BoatVisuals.new()
 	visuals.name = "Visuals"
 	add_child(visuals)
-	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "pulls", "hoists", "bilge", "aw_angle", "aw_speed"]))
-	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sail_fires", "sail_burnt", "sunk"]))
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "pulls", "hoists", "downed", "bilge", "aw_angle", "aw_speed"]))
+	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sail_fires", "sail_burnt", "gaps", "parted", "lines", "sunk"]))
 
 
 func _enter_tree() -> void:
@@ -189,6 +202,13 @@ func clear_state() -> void:
 	hoist_rates.fill(1.0)
 	hoists.fill(0.0)
 	hoist_targets.fill(0.0)
+	gaps.resize(hydro.gunwales.size())
+	gaps.fill(0.0)
+	downed.resize(spec.masts.size())
+	downed.fill(0)
+	parted.resize(count)
+	parted.fill(0)
+	damage.reset()
 	board = 1.0
 	board_target = 1.0
 	bilge = 0.0
@@ -248,7 +268,7 @@ func caller() -> Player:
 	return crew(p.peer) if p else null
 
 
-# [cleat, tie, scope] for the bow and the stern, wherever the pier is in reach.
+# [cleat, tie, scope] for the bow and the stern, wherever the pier is in reach, or else for the anchor.
 func find_ties() -> Array:
 	var found := []
 	for z in [-0.9, 0.9]:
@@ -256,7 +276,32 @@ func find_ties() -> Array:
 		var tie := World.instance.nearest_tie(to_global(cleat), LINE_REACH)
 		if tie.is_finite():
 			found.append([cleat, tie, clampf(to_global(cleat).distance_to(tie), 1.0, 2.2) + 0.3])
+	if found.is_empty():
+		var bow := Vector3(0, deck.gunwale_y, -0.9 * deck.half_length)
+		var at := to_global(bow)
+		at.y = World.instance.ground_height(at.x, at.z)
+		if at.y < 0.0 and at.y > -ANCHOR_DEEP:
+			found.append([bow, at, 2.0 - 1.6 * at.y])
 	return found
+
+
+func anchored() -> bool:
+	return moored and not lines.is_empty() and lines[0][1].y < 0.0
+
+
+# Why a post is of no more use, or "".
+func lost(station: String) -> String:
+	var part := station.get_slice(":", 0)
+	if part in ["tiller", "board", "moor"]:
+		return ""
+	var index := station.get_slice(":", 1).to_int()
+	if downed[index if part == "halyard" else spec.sails[index].mast]:
+		return "the mast is gone."
+	if part == "halyard":
+		return ""
+	if parted[index] & BOOM_GONE:
+		return "the %s boom is broken." % spec.sails[index].name
+	return "the %s sheet has parted." % spec.sails[index].name if parted[index] & (STARBOARD_GONE if part == "starboard" else SHEET_GONE) else ""
 
 
 func tie_up() -> void:
@@ -267,6 +312,8 @@ func tie_up() -> void:
 # Lets go and shoves the boat off the pier, bow first, so it can gather way before it swings back in.
 func cast_off() -> void:
 	for l in lines:
+		if anchored():
+			break
 		var cleat := to_global(l[0])
 		var off: Vector3 = (cleat - l[1]) * Vector3(1, 0, 1)
 		apply_impulse(off.normalized() * mass * (SHOVE if l[0].z < 0.0 else SHOVE / 3.0), cleat - global_position)
@@ -287,7 +334,7 @@ func req_reef(station: String) -> void:
 
 func work_post(station: String, reef: bool) -> void:
 	var p := caller()
-	if not p or not places.has(station) or places[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH:
+	if not p or not places.has(station) or places[station].distance_to(Vector2(p.pos.x, p.pos.z)) > REACH or lost(station):
 		return
 	var part := station.get_slice(":", 0)
 	match part:
@@ -314,6 +361,8 @@ func work_post(station: String, reef: bool) -> void:
 
 
 func post_prompt(station: String) -> String:
+	if lost(station):
+		return lost(station)
 	var part := station.get_slice(":", 0)
 	var index := station.get_slice(":", 1).to_int()
 	match part:
@@ -322,7 +371,10 @@ func post_prompt(station: String) -> String:
 		"board":
 			return "e  raise board" if board > 0.5 else "e  lower board"
 		"moor":
-			return "e  cast off" if moored else "e  moor"
+			if moored:
+				return "e  raise anchor" if anchored() else "e  cast off"
+			var ties := find_ties()
+			return "e  drop anchor" if ties and ties[0][1].y < 0.0 else "e  moor"
 		"halyard":
 			var here: Array = spec.sails.filter(func(s: Dictionary) -> bool: return s.mast == index).map(func(s: Dictionary) -> String: return s.name)
 			var up := hoist_targets[index] if is_multiplayer_authority() else hoists[index]
@@ -413,6 +465,11 @@ func strike(mast: int) -> void:
 	for i in sail_fires.size():
 		if spec.sails[i].mast == mast and hoists[mast] > SET and sail_burnt[i] < 1.0:
 			sail_fires[i] = maxf(sail_fires[i], STRUCK)
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if state.get_contact_count() > 0 and is_multiplayer_authority() and not freeze:
+		damage.collide(state)
 
 
 func _physics_process(dt: float) -> void:
@@ -582,7 +639,7 @@ func push_hull() -> void:
 	var wind := Sea.wind(global_position)
 	for i in wind_points.size():
 		var p := to_global(wind_points[i])
-		if Sea.covers(p):
+		if (i > 0 and downed[i - 1]) or Sea.covers(p):
 			continue
 		var flow := global_basis.inverse() * (wind - point_velocity(p))
 		flow.y = 0.0
@@ -590,16 +647,21 @@ func push_hull() -> void:
 		apply_force(global_basis * force, p - global_position)
 
 
+# How high a sail's force acts when it is hoisted this far.
+func effort(i: int, up: float) -> float:
+	var s: Dictionary = spec.sails[i]
+	return lerpf(s.low, s.get("high", spec.masts[s.mast].y), CE_UP * up)
+
+
 # Applies a sail's force at its centre of effort and returns the apparent wind there, in boat-local axes.
 func push_sail(i: int) -> Vector3:
 	var s: Dictionary = spec.sails[i]
 	var mast: Vector2 = spec.masts[s.mast]
 	var foot_z: float = s.get("tack", mast.x)
-	var top: float = s.get("high", mast.y)
 	var angle := angles[i]
 	var out: float = CE_AFT * s.foot
 	var up := hoists[s.mast]
-	var p := to_global(Vector3(sin(angle) * out, lerpf(s.low, top, CE_UP * up), foot_z + cos(angle) * out))
+	var p := to_global(Vector3(sin(angle) * out, effort(i, up), foot_z + cos(angle) * out))
 	var flow: Vector3 = global_basis.inverse() * (Sea.wind(p) - point_velocity(p))
 	var cloth: float = s.area * up * (1.0 - sail_burnt[i])
 	var force := Rig.plate_force(flow, angle, cloth, AIR, Rig.SAIL)
@@ -620,6 +682,7 @@ func step_sails(dt: float) -> void:
 			swing_headsail(i, flag, swing)
 		else:
 			swing_boom(i, flag, swing, dt)
+	damage.strain(dt)
 
 
 func swing_boom(i: int, flag: float, swing: float, dt: float) -> void:
@@ -628,6 +691,7 @@ func swing_boom(i: int, flag: float, swing: float, dt: float) -> void:
 	# With the sail down the boom is stowed amidships.
 	var target := clampf(push, -trims[i], trims[i]) if hoists[spec.sails[i].mast] > 0.0 else 0.0
 	angles[i] = move_toward(from, target, swing)
+	damage.swung(i, angles[i] - from, absf(angles[i]) >= trims[i], dt)
 	if absf(angles[i] - from) / dt > deg_to_rad(120) and spec.sails[i].low - deck.floor_y < HEAD_HEIGHT:
 		knock_crew(i, from)
 
@@ -657,13 +721,18 @@ func knock_crew(i: int, from: float) -> void:
 
 
 func step_mooring() -> void:
-	for l in lines:
+	for l: Array in lines.duplicate():
 		var cleat := to_global(l[0])
 		var d: Vector3 = l[1] - cleat
 		var stretch: float = d.length() - l[2]
 		if stretch > 0.0:
 			var n := d.normalized()
-			apply_force(n * mass * (18.0 * stretch - 3.6 * point_velocity(cleat).dot(n)), cleat - global_position)
+			# The longer a rope, the more it gives.
+			var pull: float = stretch * minf(18.0, 45.0 / l[2])
+			apply_force(n * mass * (pull - 3.6 * point_velocity(cleat).dot(n)), cleat - global_position)
+			if pull > Damage.LINE:
+				lines.erase(l)
+				moored = not lines.is_empty()
 
 
 # When the boat stops dead, whoever and whatever stands on it does not.

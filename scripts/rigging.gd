@@ -24,13 +24,14 @@ func _init(on: Boat) -> void:
 	for i in boat.spec.sails.size():
 		stayed = stayed or boat.is_headsail(i)
 		ropes += 4 if boat.is_headsail(i) else 2
+	ropes += 2  # moorings
 	var long: float = boat.spec.length
 	var high := 0.0
 	for mast: Vector2 in boat.spec.masts:
 		ropes += 3
 		high = maxf(high, mast.y)
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	custom_aabb = AABB(Vector3(-long, -long, -long), Vector3(2.0 * long, high + 2.0 * long, 2.0 * long))
+	custom_aabb = AABB(Vector3(-long, -long, -long), Vector3(2.0 * long, high + 2.0 * long, 2.0 * long)).grow(Boat.LINE_REACH)
 	material_override = Blocks.paint()
 	multimesh = MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -57,13 +58,21 @@ func draw(shown: PackedFloat32Array) -> void:
 	for i in shown.size():
 		var s: Dictionary = boat.spec.sails[i]
 		lean[s.mast] += strain(i) * signf(shown[i])
+		if boat.downed[s.mast]:
+			continue
 		if boat.is_headsail(i):
 			headsail_ropes(i, shown[i])
+		elif boat.parted[i]:
+			tail(clew(i, shown[i]), BoatVisuals.POST_COLORS.sheet)
+			hoist(i, 0.05)
 		else:
 			rope(clew(i, shown[i]), post("sheet:%d" % i), sheet_sag(i, shown[i]), BoatVisuals.POST_COLORS.sheet, strain(i))
 			hoist(i, 0.05)
 	for m in lean.size():
-		mast_ropes(m, lean[m])
+		if not boat.downed[m]:
+			mast_ropes(m, lean[m])
+	for line: Array in boat.lines:
+		mooring(line)
 	multimesh.visible_instance_count = used
 
 
@@ -107,6 +116,9 @@ func headsail_ropes(i: int, angle: float) -> void:
 	var from := clew(i, angle)
 	for side: int in [-1, 1]:
 		var station := "port" if side < 0 else "starboard"
+		if boat.parted[i] & (Boat.SHEET_GONE if side < 0 else Boat.STARBOARD_GONE):
+			tail(from, BoatVisuals.POST_COLORS[station])
+			continue
 		var to := post("%s:%d" % [station, i])
 		# The one that is not cleated just trails.
 		var held := boat.sides[i] == side
@@ -140,8 +152,21 @@ func mast_ropes(m: int, lean: float) -> void:
 		rope(high, low, 0.035 * lee * high.distance_to(low), WIRE, maxf(0.0, -lean * side))
 
 
+# What is left of a sheet that has parted flies from the sail.
+func tail(from: Vector3, color: Color) -> void:
+	rope(from, from + pull.normalized() * 0.9, 0.12 * sin(Sea.time * 11.0 + phase), color)
+
+
+# To a pier, or down to an anchor. The scope it does not need hangs in the water.
+func mooring(line: Array) -> void:
+	var to := boat.to_local(line[1])
+	var span: float = line[0].distance_to(to)
+	var spare: float = line[2] ** 2 - span ** 2
+	rope(line[0], to, 0.4 * sqrt(maxf(spare, 0.0)), BoatVisuals.POST_COLORS.moor, maxf(span - line[2], 0.0) * 20.0 * STIFF, -INF)
+
+
 # load is in N per m2 of the sail it holds. A hard-pressed rope hums.
-func rope(from: Vector3, to: Vector3, sag: float, color: Color, load := 0.0) -> void:
+func rope(from: Vector3, to: Vector3, sag: float, color: Color, load := 0.0, lowest := boat.deck.floor_y + 0.02) -> void:
 	phase += 1
 	var run := to - from
 	var span := run.length()
@@ -161,7 +186,7 @@ func rope(from: Vector3, to: Vector3, sag: float, color: Color, load := 0.0) -> 
 		var t := float(k) / links
 		var at := from + run * t + bend * 4.0 * t * (1.0 - t)
 		# Slack lies on the deck.
-		at.y = maxf(at.y, boat.deck.floor_y + 0.02)
+		at.y = maxf(at.y, lowest)
 		link(last, at, wide, color)
 		last = at
 

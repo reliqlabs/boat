@@ -15,10 +15,12 @@ var spots := PackedVector2Array()  # of every column, then every gunwale, in the
 var max_bilge: float  # kg; more than the hull can float, so a swamped boat goes down
 var heave: float
 var surge: float
+var tall: float  # from the keel to the gunwale
 
 
 func _init(deck: Deck, depth: float, hull_mass: float) -> void:
 	dz = 2.0 * deck.half_length / STATIONS
+	tall = deck.gunwale_y - deck.keel_y
 	var volume := 0.0
 	for j in STATIONS:
 		var z := -deck.half_length + (j + 0.5) * dz
@@ -72,6 +74,9 @@ func step(boat: Boat, dt: float) -> void:
 		var over := seas[floors.size() + i] - edges[i].y
 		if over > 0.0:
 			inflow += 1.7 * dz * pow(over, 1.5) * 1000.0
+		# A side stove in is a notch down to the keel. Heeling lifts it out of the water.
+		if boat.gaps[i] > 0.0:
+			inflow += 1.7 * boat.gaps[i] * pow(maxf(over + tall * xf.basis.y.y, 0.0), 1.5) * 1000.0
 	inflow = minf(inflow, max_bilge / FILL_TIME) * dt
 	boat.bilge = minf(boat.bilge + inflow, max_bilge)
 	boat.fire = maxf(0.0, boat.fire - inflow * Boat.SLOSH)

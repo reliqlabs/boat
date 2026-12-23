@@ -15,6 +15,7 @@ To set out alone: go to the ketch, which gets away most surely, or a dinghy (the
 Sheets and sails stay as you leave them, so trim, then go back to the tiller. The tiller does nothing by itself: without a hand on it she wanders.
 A boat can't sail within about 45 degrees of where the wind comes from. Zigzag instead. The closer to the wind, the further in the sheet.
 If she heels past 20, ease the sheet, head toward the wind, reef, or balance. Bail water before it slows her. Leave the shore clear.
+Things break. A hard bump stoves in the planks: bail, and keep your weight on the other side to lift the hole out of the water. With the wind astern a boom left far out can slam across and break itself or the mast, so haul the sheet in before you turn her stern through the wind. Full sail in a storm takes the mast.
 You can't swim. If you fall in beside a hull you climb out by yourself; otherwise you drown and wake at the starting dock.
 People talk to you through news. Answer them with say, and tell them before you do something that affects the boat.
 While you are the only player, the sea stops between your calls, so use wait to let time pass."""
@@ -28,7 +29,7 @@ var tools := [
 	tool("wait", "Let time pass. Comes back early when something happens.", {seconds = ["number", "up to 45"]}, ["seconds"]),
 	tool("go", "Walk somewhere: a boat by name (boards her), ashore, dock, dock end, another player, or aboard: bow, middle, stern, port, starboard, or a post.", {to = ["string", ""]}, ["to"]),
 	tool("set_sails", "Raise, reef or lower sails at their halyard. Without a sail, all of them, one mast after another.", {to = ["string", "", ["up", "reefed", "down"]], sail = ["string", "a sail on the mast you mean"]}, ["to"]),
-	tool("set_lines", "Cast off from the pier or tie up to it.", {to = ["string", "", ["off", "tied"]]}, ["to"]),
+	tool("set_lines", "Tie up to a pier within reach, or else drop the anchor in shallow water. Off casts off or raises it.", {to = ["string", "", ["off", "tied"]]}, ["to"]),
 	tool("set_centreboard", "Down stops her sliding sideways. Up is for shallow water.", {to = ["string", "", ["down", "up"]]}, ["to"]),
 	tool("steer", "Take the tiller and hold a compass course, or head for an island or boat by name. Goes on until your next order.", {course = ["number", "compass degrees"], toward = ["string", "for example: island 2"]}),
 	tool("trim", "Take a sail's sheet. With degrees, set it and finish. Without, stay and keep it right for the wind until your next order.", {sail = ["string", "main if left out"], degrees = ["number", "how far out, 5 to 85"]}),

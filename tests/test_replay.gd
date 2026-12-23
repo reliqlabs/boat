@@ -79,7 +79,7 @@ func script_events(tick: int) -> void:
 func snapshot() -> Array:
 	var state := [Sea.time, player.state, player.pos, player.yaw, player.vy, PierFire.instance.packed]
 	for b in Boat.fleet:
-		state.append_array([b.global_transform, b.linear_velocity, b.angular_velocity, b.bilge, b.burnt, b.sail_burnt, b.rudder, b.angles])
+		state.append_array([b.global_transform, b.linear_velocity, b.angular_velocity, b.bilge, b.burnt, b.sail_burnt, b.rudder, b.angles, b.gaps, b.downed, b.parted])
 	for id: int in items.all:
 		state.append_array([id, items.all[id].boat, items.all[id].pos])
 	return state

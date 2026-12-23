@@ -216,10 +216,28 @@ static func in_short(p: Sailor) -> String:
 
 static func moving(b: Boat, way: Vector3) -> String:
 	if b.moored:
-		return "tied up, bow at %03d" % bearing(-b.global_basis.z)
+		return "%s, bow at %03d" % ["at anchor" if b.anchored() else "tied up", bearing(-b.global_basis.z)]
 	var speed := Vector2(way.x, way.z).length()
 	var text := "heading %03d, %.1f m/s" % [bearing(-b.global_basis.z), speed]
 	return text + " toward %03d" % bearing(way) if speed > 0.2 else text
+
+
+# All that is broken aboard, or "".
+static func broken(b: Boat) -> String:
+	var parts := []
+	for side in 2:
+		var wide := 0.0
+		for k in range(side, b.gaps.size(), 2):
+			wide += b.gaps[k]
+		if wide > 0.0:
+			parts.append("a %d cm hole in the %s side." % [ceili(wide * 100.0), ["port", "starboard"][side]])
+	for post: String in b.places:
+		var why := b.lost(post)
+		if post.begins_with("halyard") and why:
+			parts.append("the mast of the %s is gone." % sails_on(b, post.get_slice(":", 1).to_int()))
+		elif why and why != "the mast is gone.":
+			parts.append(why)
+	return " ".join(parts)
 
 
 static func heel(b: Boat) -> String:
@@ -245,7 +263,7 @@ static func report(p: Sailor) -> String:
 		var d := b.global_position.distance_to(p.feet())
 		if not (p.is_on_boat() and p.boat == b) and d < SIGHT:
 			var isl := pier_by(b.global_position)
-			var at := "sunk" if b.sunk else "at the pier of %s" % island_name(World.instance.islands.find(isl)) if b.moored else "adrift or sailing"
+			var at := "sunk" if b.sunk else "at anchor" if b.anchored() else "at the pier of %s" % island_name(World.instance.islands.find(isl)) if b.moored else "adrift or sailing"
 			lines.append("%s: %s, bearing %03d, %d m." % [boat_name(b), at, bearing(b.global_position - p.feet()), roundi(d)])
 	var shores := []
 	for i in World.instance.islands.size():
@@ -283,6 +301,8 @@ static func boat_lines(p: Sailor) -> Array:
 	var b := p.boat
 	var lines := ["she is %s, %s. %d kg of water aboard.%s%s" % [moving(b, p.way), heel(b), roundi(b.bilge),
 		" on fire." if b.ablaze() else "", " sunk." if b.sunk else ""]]
+	if broken(b):
+		lines.append(broken(b))
 	var off := roundi(rad_to_deg(absf(b.aw_angle)))
 	lines.append("apparent wind %.1f m/s, %d degrees off the %s bow." % [b.aw_speed, off, "port" if b.aw_angle > 0.0 else "starboard"])
 	for i in b.spec.sails.size():
@@ -298,6 +318,8 @@ static func boat_lines(p: Sailor) -> Array:
 static func sail_line(b: Boat, i: int) -> String:
 	var s: Dictionary = b.spec.sails[i]
 	var up := b.hoists[s.mast]
+	if b.downed[s.mast]:
+		return "%s: gone." % s.name
 	if up < 0.05:
 		return "%s: down." % s.name
 	var text := "%s: %s" % [s.name, "reefed" if up < 0.8 else "up"]

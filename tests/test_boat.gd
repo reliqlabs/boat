@@ -34,6 +34,11 @@ func _ready() -> void:
 	await fire_climbs_into_the_sails()
 	await water_puts_fire_out()
 	await a_whale_lands_on_it()
+	await hard_hits_hole_hulls()
+	await heeling_lifts_a_hole_out()
+	await a_loose_gybe_breaks_the_rig()
+	await a_gale_breaks_one_thing_at_a_time()
+	await an_anchor_holds()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -287,7 +292,7 @@ func reefing_tames_a_blow() -> void:
 		var heel := []
 		for up: float in [1.0, Boat.REEF]:
 			launch(Vector3(11, 0, 0), kind)
-			hoist_all(up)
+			boat.hoist_targets.fill(up)
 			heel.append(await mean_heel(kind, -0.5, 15.0))
 		check(not boat.sunk and not capsized(), "the reefed %s stays up in 11 m/s" % boat.spec.name)
 		check(heel[1] <= heel[0] - 3.0, "%s: heel %.1f full, %.1f reefed" % [boat.spec.name, heel[0], heel[1]])
@@ -370,3 +375,130 @@ func a_whale_lands_on_it() -> void:
 			return false)
 		check(worst[0] > 80.0 and worst[1] < 15.0, "a whale rolls the %s over: %.0f degrees, %.1f m/s" % [boat.spec.name, worst[0], worst[1]])
 		whale.free()
+
+
+func holes(b: Boat) -> float:
+	return Array(b.gaps).reduce(func(sum: float, gap: float) -> float: return sum + gap)
+
+
+# The boat runs into something at this speed, turned this far (deg) from straight at it.
+func ram(kind: int, speed: float, target: PhysicsBody3D, off := 0.0) -> void:
+	launch(Vector3.ZERO, kind)
+	boat.rotation.y = deg_to_rad(off)
+	add_child(target)
+	target.position = Vector3(0, target.position.y, 0) + Vector3.FORWARD * (boat.deck.half_length + 1.5)
+	await run(0.5)
+	boat.linear_velocity = Vector3.FORWARD * speed
+	boat.was = boat.linear_velocity
+	await run(3.0)
+
+
+func quay() -> StaticBody3D:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	shape.shape.size = Vector3(40.0, 4.0, 1.0)
+	wall.add_child(shape)
+	return wall
+
+
+func hard_hits_hole_hulls() -> void:
+	for speed: float in [1.0, 3.5]:
+		var other := Boat.new(Fleet.DINGHY)
+		other.rotation.y = PI / 2.0
+		other.position.y = 0.3
+		await ram(Fleet.SCHOONER, speed, other)
+		check((holes(other) > 0.0) == (speed > 2.0) and holes(boat) == 0.0, "a schooner at %.1f m/s: %.2f m of holes in the dinghy, %.2f in her" % [speed, holes(other), holes(boat)])
+		other.free()
+	for turn: Array in [[0.0, true], [70.0, false]]:
+		var wall := quay()
+		await ram(Fleet.DINGHY, 3.0, wall, turn[0])
+		check((holes(boat) > 0.0) == turn[1], "a dinghy hits a quay at 3 m/s, %.0f degrees off: %.2f m of holes" % [turn[0], holes(boat)])
+		wall.free()
+
+
+func heeling_lifts_a_hole_out() -> void:
+	var water := []
+	for side: float in [0.0, 0.6]:
+		launch(Vector3.ZERO)
+		for z in [-0.2, 0.4]:
+			boat.extra_loads.append([Vector3(side * boat.deck.half_width, 0.3, z), CREW])
+		await run(3.0)
+		boat.damage.stave(Vector3(-0.1, 0.0, -0.5), Vector3.BACK, 2.5)
+		await run(20.0)
+		water.append(boat.bilge)
+	check(water[0] > 100.0 and water[1] < 5.0, "a holed dinghy takes %.0f kg level, %.0f kg with the crew across from the hole" % water)
+
+
+# Running before the wind, the helm goes over and the stern through the wind.
+func a_loose_gybe_breaks_the_rig() -> void:
+	for out: float in [80.0, 12.0]:
+		launch(Vector3(0, 0, -11.5), Fleet.KETCH)
+		boat.rotation.y = 0.25
+		for z in [-0.5, 0.0, 0.5, 1.0]:
+			boat.extra_loads.append([Vector3(0, 0.3, z), CREW])
+		boat.hoist_targets.fill(1.0)
+		boat.trims.fill(deg_to_rad(80.0))
+		boat.stations["sheet:0"] = 5
+		var course := [0.25]
+		var steer := func() -> bool:
+			boat.stations["tiller"] = 1
+			boat.rudder = clampf(-1.6 * wrapf(course[0] - boat.global_rotation.y, -PI, PI) + 0.9 * boat.angular_velocity.y, -0.6, 0.6)
+			return false
+		await run(8.0, steer)
+		boat.trims[0] = deg_to_rad(out)
+		boat.trims[1] = deg_to_rad(out)
+		await run(1.0, steer)
+		check(boat.lost("sheet:0") == "" and boat.lost("sheet:1") == "", "she runs before a fresh wind unharmed")
+		course[0] = -0.5
+		await run(6.0, steer)
+		var gone := boat.lost("sheet:0") + boat.lost("sheet:1")
+		check((gone != "") == (out > 45.0), "a gybe with the sheets at %.0f degrees: %s" % [out, gone])
+		if out > 45.0:
+			check(not boat.stations.has("sheet:0"), "whoever held the sheet has nothing left to hold")
+
+
+func a_gale_breaks_one_thing_at_a_time() -> void:
+	launch(Vector3.ZERO, Fleet.SCHOONER)
+	hoist_all()
+	boat.sides.fill(1)
+	var blow := func(seconds: float) -> int:
+		for n in ceili(seconds * 60.0):
+			for i in boat.pulls.size():
+				boat.pulls[i] = 0.0 if boat.parted[i] or boat.downed[boat.spec.sails[i].mast] else boat.spec.sails[i].area * Damage.SHEET * 1.1
+			boat.damage.strain(1.0 / 60.0)
+		return Array(boat.downed).count(1) + boat.parted.size() - Array(boat.parted).count(0)
+	check(blow.call(0.01) == 1, "a wind too strong for all of her rig breaks one thing first")
+	check(blow.call(Damage.RESPITE * 0.8) == 1, "the crew gets a moment to save the rest")
+	check(blow.call(Damage.RESPITE * 0.5) == 2, "and loses more if it does nothing")
+	launch(Vector3.ZERO)
+	hoist_all(Boat.REEF)
+	boat.pulls[0] = boat.spec.sails[0].area * Boat.REEF * Damage.MAST * 1.3
+	boat.damage.strain(1.0 / 60.0)
+	check(boat.lost("halyard:0") == "", "a reefed mast stands what a full sail would not")
+	boat.damage.fell(0)
+	check(boat.hoists[0] == 0.0 and boat.post_prompt("halyard:0") == "the mast is gone.", "a mast that is gone sets no sail")
+
+
+func an_anchor_holds() -> void:
+	launch(Vector3(8, 0, 0), Fleet.DINGHY)
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	boat.global_position = Vector3(5000, 0.3, 5000)
+	boat.force_update_transform()
+	boat.tie_up()
+	check(not boat.moored, "no anchor finds the ground in the open sea")
+	var isl: Dictionary = world.islands[1]
+	var at: Vector2 = isl.pos - isl.out * isl.r * 1.5
+	boat.global_position = Vector3(at.x, 0.3, at.y)
+	boat.force_update_transform()
+	boat.tie_up()
+	check(boat.moored and boat.anchored() and boat.post_prompt("moor") == "e  raise anchor", "near an island one does")
+	await run(40.0)
+	var gone := Vector2(boat.global_position.x, boat.global_position.z).distance_to(at)
+	check(boat.anchored() and gone > 2.0 and gone < 16.0, "she swings to it in 8 m/s, %.1f m off" % gone)
+	boat.linear_velocity = Vector3(12, 0, 0)
+	await run(3.0)
+	check(not boat.moored and boat.lines.is_empty(), "a hard enough pull parts the line")
+	world.free()

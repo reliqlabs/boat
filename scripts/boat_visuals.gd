@@ -15,10 +15,18 @@ const POST_COLORS := {
 	"starboard": Color(0.25, 0.65, 0.30),
 }
 
+const STUMP := 1.9  # m of a broken mast left above the deck; it still carries the lantern
+const BREAK := 0.55  # of the foot, where a boom snaps
+
 var boat: Boat
 var swings: Array[Node3D] = []  # one per sail, turning on its mast or stay
 var cloths: Array[MeshInstance3D] = []
 var rolls: Array[MeshInstance3D] = []
+var tops: Array[MeshInstance3D] = []  # one per mast, all above its stump
+var tips := {}  # boom sail -> the outer part of its boom
+var holes: MeshInstance3D
+var gaps := PackedFloat32Array()  # as last drawn
+var parted := PackedInt32Array()
 var rudder := Node3D.new()
 var vane := Node3D.new()
 var board: MeshInstance3D
@@ -38,7 +46,13 @@ func _ready() -> void:
 	plank_hull(hull, deck)
 	for mast: Vector2 in boat.spec.masts:
 		var thick := 0.07 + 0.03 * size
-		hull.lay(Vector3(thick, mast.y - deck.floor_y, thick), Vector3(0, (mast.y + deck.floor_y) / 2.0, mast.x), SPAR, Basis.IDENTITY, 0.5)
+		var snap := deck.floor_y + STUMP
+		hull.lay(Vector3(thick, STUMP, thick), Vector3(0, deck.floor_y + STUMP / 2.0, mast.x), SPAR, Basis.IDENTITY, 0.0)
+		for k in 3:
+			hull.lay(Vector3(0.28, 1.0 + k, 0.28) * thick, Vector3((k - 1) * 0.3 * thick, snap, mast.x + (k % 2 - 0.5) * 0.4 * thick), SPAR.lightened(0.25), Basis.IDENTITY, 0.0)
+		var top := Blocks.new(from_seed + 300 + tops.size(), true)
+		top.lay(Vector3(thick, mast.y - snap, thick), Vector3(0, (mast.y - snap) / 2.0, 0), SPAR, Basis.IDENTITY, 0.0)
+		tops.append(top.build(self, Vector3(0, snap, mast.x)))
 	for post: String in boat.places:
 		var at: Vector2 = boat.places[post]
 		hull.lay(Vector3(0.1, 0.45, 0.1), Vector3(at.x, deck.floor_y + 0.225, at.y), POST_COLORS[post.get_slice(":", 0)])
@@ -70,6 +84,8 @@ func _ready() -> void:
 	var pool := Blocks.new(from_seed + 3)
 	lanes(pool, deck, 0.0, [Color(0.10, 0.30, 0.42), Color(0.12, 0.34, 0.46)], 0.92)
 	bilge = pool.build(self)
+	gaps = boat.gaps.duplicate()
+	parted = boat.parted.duplicate()
 	add_child(flames)
 	rigging = Rigging.new(boat)
 	add_child(rigging)
@@ -136,8 +152,12 @@ func build_sail(i: int, from_seed: int) -> void:
 	if not boat.is_headsail(i):
 		var spar := Blocks.new(from_seed, true)
 		var thick := 0.045 + 0.02 * boat.size
-		spar.lay(Vector3(thick, thick, s.foot * 1.03), Vector3(0, 0, s.foot / 2.0), SPAR, Basis.IDENTITY, 0.5)
+		spar.lay(Vector3(thick, thick, s.foot * BREAK), Vector3(0, 0, s.foot * BREAK / 2.0), SPAR, Basis.IDENTITY, 0.0)
 		spar.build(swing)
+		var tip := Blocks.new(from_seed + 1, true)
+		var rest: float = s.foot * (1.03 - BREAK)
+		tip.lay(Vector3(thick, thick, rest), Vector3(0, 0, rest / 2.0), SPAR, Basis.IDENTITY, 0.0)
+		tips[i] = tip.build(swing, Vector3(0, 0, s.foot * BREAK))
 		var roll := Blocks.new(from_seed + 200, true)
 		var piece: float = s.foot / 6.0
 		var width := thick * 3.0
@@ -181,7 +201,95 @@ func luff(angle: float) -> float:
 	return angle
 
 
+# Before the sails are drawn, so that a mast takes them along as they stood.
+func show_damage() -> void:
+	for m in tops.size():
+		if tops[m].visible == bool(boat.downed[m]):
+			tops[m].visible = not boat.downed[m]
+			if boat.downed[m]:
+				topple(m)
+	if parted != boat.parted:
+		for i in parted.size():
+			var fresh := boat.parted[i] & ~parted[i]
+			var s: Dictionary = boat.spec.sails[i]
+			if fresh & Boat.BOOM_GONE:
+				Wreck.splinters(self, swings[i].to_global(Vector3(0, 0, s.foot * BREAK)), 9, boat.linear_velocity, sqrt(boat.size))
+			if fresh:
+				Wreck.crack(self, swings[i].global_position, 1.0 if fresh & Boat.BOOM_GONE else 1.7)
+			if tips.has(i):
+				tips[i].rotation.x = 1.15 if boat.parted[i] & Boat.BOOM_GONE else 0.0
+		parted = boat.parted.duplicate()
+	if gaps != boat.gaps:
+		for k in gaps.size():
+			if boat.gaps[k] > gaps[k]:
+				var at := boat.to_global(boat.hydro.gunwales[k] - Vector3.UP * 0.4 * boat.hydro.tall)
+				Wreck.splinters(self, at, 6 + int(20.0 * (boat.gaps[k] - gaps[k])), boat.linear_velocity * 0.5, sqrt(boat.size))
+				Wreck.crack(self, at, 0.75)
+		gaps = boat.gaps.duplicate()
+		draw_holes()
+
+
+# All that stood above the break goes over the lee side in one piece.
+func topple(m: int) -> void:
+	var mast: Vector2 = boat.spec.masts[m]
+	var at := tops[m].transform * Vector3(0, (mast.y - tops[m].position.y) / 2.0, 0)
+	var wreck := Wreck.new()
+	var lee := 1.0
+	var parts: Array[Node3D] = [tops[m]]
+	for i in swings.size():
+		if boat.spec.sails[i].mast == m:
+			parts.append(swings[i])
+			lee = signf(swings[i].rotation.y) if swings[i].rotation.y != 0.0 else lee
+	for part in parts:
+		var copy := part.duplicate(0) as Node3D
+		for child in copy.get_children():
+			if child is Flames:
+				child.free()
+		copy.visible = true
+		copy.position -= at
+		wreck.add_child(copy)
+	wreck.speed = boat.linear_velocity + global_basis * Vector3(lee * 2.6, 1.2, 0.0)
+	wreck.spin = global_basis.z * -lee * 1.7
+	wreck.size = 1.0 + boat.size
+	wreck.afloat = 20.0
+	wreck.launch(self, global_transform * Transform3D(Basis.IDENTITY, at))
+	Wreck.splinters(self, tops[m].global_position, 16, boat.linear_velocity, sqrt(boat.size) * 1.2)
+	Wreck.crack(self, tops[m].global_position, 0.85)
+
+
+# A dark gash from the keel up, with the ends of the planks still sticking out of its edges.
+func draw_holes() -> void:
+	if holes:
+		holes.free()
+		holes = null
+	var b := Blocks.new(boat.id + 500)
+	var deck := boat.deck
+	var tall := boat.hydro.tall
+	var any := false
+	for k in gaps.size():
+		if gaps[k] < 0.01:
+			continue
+		any = true
+		var edge := boat.hydro.gunwales[k]
+		var side := signf(edge.x) if edge.x != 0.0 else 1.0
+		var half := boat.hydro.dz / 2.0
+		var turn := Basis(Vector3.UP, atan2(side * (deck.half_beam(edge.z + half) - deck.half_beam(edge.z - half)), 2.0 * half))
+		var wide := maxf(1.5 * gaps[k], 0.24)
+		var deep := 0.12 * absf(edge.x) + 0.07 + 0.03 * boat.size
+		var mid := Vector3(edge.x * 0.955, deck.keel_y + 0.40 * tall, edge.z)
+		b.lay(Vector3(deep, 0.8 * tall, wide), mid, CHAR, turn, 0.3)
+		for row in 4:
+			for end: float in [-1.0, 1.0]:
+				var long := b.rng.randf_range(0.25, 0.6) * wide
+				var bent := turn * Basis.from_euler(Vector3(b.rng.randf_range(-0.5, 0.5), end * side * b.rng.randf_range(0.1, 0.7), 0.0))
+				var place := mid + turn * Vector3(side * deep * 0.35, (row - 1.5) * 0.2 * tall, end * (wide / 2.0 - long * 0.2))
+				b.lay(Vector3(0.03 + 0.012 * boat.size, 0.17 * tall, long), place, b.pick(PLANKS), bent)
+	if any:
+		holes = b.build(self)
+
+
 func _process(_delta: float) -> void:
+	show_damage()
 	var shown := PackedFloat32Array()
 	for i in swings.size():
 		var up := boat.hoists[boat.spec.sails[i].mast]
@@ -194,9 +302,11 @@ func _process(_delta: float) -> void:
 				roll.scale = Vector3(1.0 - up, 1.0 - up, 1.0)
 		shown.append(luff(boat.angles[i]))
 		swings[i].rotation.y = shown[i]
+		swings[i].visible = not boat.downed[boat.spec.sails[i].mast]
 	rudder.rotation.y = boat.rudder
 	# The pennant hangs in a calm and flies straight out from force 3, as the moving boat feels it.
 	vane.rotation = Vector3(deg_to_rad(80.0) * (1.0 - smoothstep(0.5, 5.0, boat.aw_speed)), boat.aw_angle, 0.0)
+	vane.visible = not boat.downed[0]
 	board.position.y = (-0.7 + 0.8 * (1.0 - boat.board)) * boat.size
 	bilge.visible = boat.bilge > 1.0
 	bilge.position.y = lerpf(boat.deck.floor_y, boat.deck.gunwale_y, boat.bilge / boat.hydro.max_bilge)

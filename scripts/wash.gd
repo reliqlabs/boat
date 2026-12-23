@@ -145,6 +145,13 @@ func churn(b: Boat, before: Transform3D, dt: float) -> void:
 			if way > 0.7:
 				for n in count(1.6 * way * run.length() / b.size, dt):
 					foam(at + out * 0.08, out * rng.randf_range(0.15, 0.6), rng.randf_range(0.08, 0.2) * big)
+	for k in b.gaps.size():
+		if b.gaps[k] > 0.0:
+			# It spurts in through a hole.
+			var hole := now * (b.hydro.gunwales[k] * Vector3(0.9, 0.0, 0.95) + Vector3.UP * (deck.floor_y + 0.05))
+			var head: float = Sea.height(hole.x, hole.z) - (hole.y - 0.1 * b.spec.depth)
+			for n in count(140.0 * b.gaps[k] * clampf(head * 4.0, 0.0, 1.0), dt):
+				toss(hole, now.basis * Vector3(-signf(b.hydro.gunwales[k].x) * rng.randf_range(0.6, 2.0), rng.randf_range(0.8, 2.2), rng.randfn() * 0.4) + b.linear_velocity, rng.randf_range(0.06, 0.15) * big)
 	# The wake left behind the transom.
 	var wide := deck.half[-1].y
 	var stern := now * Vector3(rng.randf_range(-wide, wide), 0.0, deck.half_length)
