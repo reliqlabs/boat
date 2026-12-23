@@ -178,9 +178,8 @@ func _process(_delta: float) -> void:
 		shown.append(luff(boat.angles[i]))
 		swings[i].rotation.y = shown[i]
 	rudder.rotation.y = boat.rudder
-	# The pennant hangs in a calm and flies straight out from force 3.
-	var breeze: float = Sea.wind(boat.global_position).length()
-	vane.rotation = Vector3(deg_to_rad(80.0) * (1.0 - smoothstep(0.5, 5.0, breeze)), boat.aw_angle, 0.0)
+	# The pennant hangs in a calm and flies straight out from force 3, as the moving boat feels it.
+	vane.rotation = Vector3(deg_to_rad(80.0) * (1.0 - smoothstep(0.5, 5.0, boat.aw_speed)), boat.aw_angle, 0.0)
 	board.position.y = (-0.7 + 0.8 * (1.0 - boat.board)) * boat.size
 	bilge.visible = boat.bilge > 1.0
 	bilge.position.y = lerpf(boat.deck.floor_y, boat.deck.gunwale_y, boat.bilge / boat.hydro.max_bilge)

@@ -9,6 +9,8 @@ uniform vec2 harbour;
 uniform vec3 shelter; // Sea.HARBOUR
 uniform sampler2D bed : filter_linear, repeat_disable;
 uniform vec4 coast; // island centre x, z, sea bed cell, land block
+uniform sampler2D gust_map : filter_linear, repeat_disable;
+uniform vec4 gust_area; // first texel centre x, z, span in m, sample time
 global uniform vec4 wind; // direction x, z, speed at the camera, time
 
 // The inside of each floating hull is cut out of the sea, or it would show in the cockpit.
@@ -17,6 +19,15 @@ uniform int boat_count = 0;
 uniform mat4 boat_inverse[MAX_BOATS];
 uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale and keel height
 uniform vec2 profile[6]; // Deck.PROFILE
+
+// Share of the mean wind, as in Sea.wind().
+float wind_here(vec2 at) {
+	vec2 drift = wave_a[0].xy * (6.0 * (wind.w - gust_area.w));
+	vec2 uv = (at - gust_area.xy - drift) / gust_area.z + 0.5 / vec2(textureSize(gust_map, 0));
+	vec2 edge = abs(uv - 0.5);
+	float fade = 1.0 - smoothstep(0.4, 0.5, max(edge.x, edge.y));
+	return 1.0 + 0.35 * fade * (textureLod(gust_map, uv, 0.0).r * 2.0 - 1.0);
+}
 
 // Share of the open sea's waves that reach a point, as in Sea.shelter().
 float open_sea(vec2 at) {

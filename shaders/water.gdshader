@@ -15,6 +15,8 @@ uniform vec3 skylight : source_color; // what filters down through the surface
 
 varying vec3 world;
 varying flat vec3 tint;
+varying flat float rough;
+varying flat float shine;
 varying flat vec3 white;
 varying flat float whiteness; // of the top; the sides show a quarter of it
 varying flat vec3 crown; // normal of the top
@@ -35,13 +37,13 @@ float noise(vec2 p) {
 }
 
 // How hard the sea breaks at a point, 0 to 1: a few crests at force 3, many at 5, most at 7.
-float breaking(vec2 at, float crest, float open) {
+float breaking(vec2 at, float crest, float open, float local) {
 	vec2 down = wave_a[0].xy; // never turns, so the pattern can drift along it
 	vec2 p = vec2(dot(at, down) - 4.0 * wind.w, dot(at, vec2(-down.y, down.x)));
 	float steep = crest / 0.58 + 0.9 * (noise(p * vec2(0.8, 0.33)) - 0.5) + 0.5 * (noise(p * vec2(2.2, 1.1)) - 0.5);
-	float limit = 2.15 * exp(-breeze / 9.7) + 0.7 * (1.0 - open);
+	float limit = 2.15 * exp(-local / 9.7) + 0.7 * (1.0 - open);
 	// From force 6, foam also blows into streaks along the wind.
-	float streak = smoothstep(0.72, 0.86, noise(p * vec2(0.07, 1.1))) * smoothstep(10.5, 16.0, breeze) * 0.7;
+	float streak = smoothstep(0.72, 0.86, noise(p * vec2(0.07, 1.1))) * smoothstep(10.5, 16.0, local) * 0.7;
 	return max(smoothstep(limit, limit + 0.22, steep), streak);
 }
 
@@ -78,11 +80,16 @@ void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
 	vec2 cell = floor(origin.xz / block);
 	vec2 centre = origin.xz;
-	vec3 local = VERTEX - origin;
+	vec3 corner = VERTEX - origin;
 	if (foam) {
 		float id = float(INSTANCE_ID % 2);
 		centre += (vec2(hash(cell + 17.0 * id), hash(cell.yx + 31.0 + 11.0 * id)) - 0.5) * block;
 	}
+	float here = 1.0;
+	if (block <= 16.0) {
+		here = mix(wind_here(centre), 1.0, smoothstep(8.0, 24.0, block));
+	}
+	float local = breeze * here;
 	float open = open_sea(centre);
 	vec3 wave = waves(centre, block);
 	float scale = wave_scale * open;
@@ -113,27 +120,26 @@ void vertex() {
 		vec2 column = floor(offset / coast.w) + size.x * 0.5;
 		if (fade > 0.0 && all(greaterThanEqual(column, vec2(0.0))) && all(lessThan(column, size.xx))) {
 			float sand = texelFetch(bed, ivec2(column + vec2(0.0, grid)), 0).r;
-			froth = swash(offset, ground, sand, scale, fade, fleck, lift, slope, local) * open;
+			froth = swash(offset, ground, sand, scale, fade, fleck, lift, slope, corner) * open;
 		}
 	}
 	if (foam) {
-		float cap = max(breaking(centre, wave.x, open) * shoal, froth * mix(0.55, 1.0, fleck));
+		float cap = max(breaking(centre, wave.x, open, local) * shoal, froth * mix(0.55, 1.0, fleck));
 		cap = max(cap, wake * step(0.45, noise(centre * 0.7)) * 0.9);
 		// Rain knocks up a speck here and there.
 		float own = hash(cell + 21.0 + float(INSTANCE_ID % 2));
 		float drop = rain * step(block, 1.0) * step(0.86, hash(cell + 40.0 * own + floor(wind.w * 8.0 + own * 9.0)));
-		local *= max(cap * mix(0.6, 1.2, hash(cell + 5.0)), drop * 0.16 / block);
+		corner *= max(cap * mix(0.6, 1.2, hash(cell + 5.0)), drop * 0.16 / block);
 		lift += block * 0.05 * cap;
 		if (roll > 0.0) {
 			// The toppling crest: blocks drawn together into one long roller that turns over down the front of the sea.
 			float turn = own * TAU - wind.w * 3.4;
 			float reach = roll * great * 0.62 * sqrt(hash(cell + 33.0 + own));
 			vec3 down = vec3(swell_run.x, 0.0, swell_run.y);
-			vec3 front = down * dot(local, down);
-			vec3 side = local - front - vec3(0.0, local.y, 0.0);
-			float along = dot(local, down);
-			local = side + down * (along * cos(turn) - local.y * sin(turn)) + vec3(0.0, along * sin(turn) + local.y * cos(turn), 0.0);
-			local *= 0.8 + 0.9 * roll;
+			float along = dot(corner, down);
+			vec3 side = corner - down * along - vec3(0.0, corner.y, 0.0);
+			corner = side + down * (along * cos(turn) - corner.y * sin(turn)) + vec3(0.0, along * sin(turn) + corner.y * cos(turn), 0.0);
+			corner *= 0.8 + 0.9 * roll;
 			float gather = (0.22 - ahead) / swell_run.z * 0.65;
 			float was = swell(centre, ahead).x;
 			centre += down.xz * gather;
@@ -143,24 +149,32 @@ void vertex() {
 			white *= mix(1.0, mix(0.8, 1.6, own), roll);
 		}
 		tint = white;
+		rough = 1.0;
+		shine = 0.3;
 		whiteness = 0.0;
 	} else {
+		float seen = smoothstep(1.0, 3.0, breeze);
+		float gust = smoothstep(0.0, 0.15, here - 1.0) * seen;
+		float lull = smoothstep(0.0, 0.15, 1.0 - here) * seen;
 		// A little chop of its own keeps every block distinct from force 1 up.
-		float chop = smoothstep(0.5, 7.0, breeze) * smoothstep(9.0, 1.0, block) * shoal;
+		float chop = smoothstep(0.5, 7.0, local) * smoothstep(9.0, 1.0, block) * shoal * (1.0 + gust);
 		float own = hash(cell) * TAU;
 		slope += vec2(sin(wind.w * 1.9 + own), cos(wind.w * 1.6 + own * 1.7)) * 0.09 * chop;
 		lift += sin(wind.w * 1.4 + own * 2.3) * 0.02 * chop;
 		float light = mix(0.82, 1.22, hash(cell + 3.0)) + 0.35 * wave.x * wave_scale * open;
 		light += 0.10 * lift * step(0.01, swell_run.w);
 		froth = max(froth, max(roll, wake * smoothstep(0.35, 0.65, noise(centre * 0.5)) * 0.7));
-		tint = albedo * light;
+		tint = albedo * light * (1.0 - 0.55 * gust + 0.15 * lull);
+		rough = mix(0.08, 0.34, smoothstep(0.5, 5.0, local));
+		// Ruffled water mirrors less of the sky. From a deck, that is what shows a gust.
+		shine = 0.3 * (1.0 - 0.8 * gust + 0.35 * lull);
 		whiteness = froth * mix(0.28, 0.9, fleck);
 		// Overlapping blocks at one height would flicker.
 		lift += (hash(cell + 13.0) - 0.5) * 0.03;
 	}
-	below = foam ? 0.0 : -origin.y - local.y;
-	VERTEX = vec3(centre.x, origin.y + lift, centre.y) + local;
-	VERTEX.y += dot(local.xz, slope) * 0.8;
+	below = foam ? 0.0 : -origin.y - corner.y;
+	VERTEX = vec3(centre.x, origin.y + lift, centre.y) + corner;
+	VERTEX.y += dot(corner.xz, slope) * 0.8;
 	crown = normalize(vec3(-slope.x, 1.0, -slope.y));
 	by_hull = 0.0;
 	for (int n = 0; n < boat_count; n++) {
@@ -204,6 +218,6 @@ void fragment() {
 	if (under) {
 		EMISSION = (ALBEDO * 0.8 + 0.12) * skylight;
 	}
-	SPECULAR = 0.3; // or glare on a tipped block passes for foam
-	ROUGHNESS = foam ? 1.0 : mix(0.08, 0.34, smoothstep(0.5, 5.0, breeze));
+	SPECULAR = shine; // kept low, or glare on a tipped block passes for foam
+	ROUGHNESS = rough;
 }

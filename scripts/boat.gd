@@ -61,6 +61,7 @@ var bilge := 0.0  # kg of water aboard
 var moored := false
 var stations := {}  # station name -> peer id
 var aw_angle := 0.0  # apparent wind flag angle at the mast
+var aw_speed := 0.0  # and its speed, m/s
 var fire := 0.0  # 0 out .. 1 fully ablaze
 var fire_at := Vector3.ZERO  # boat-local
 var burnt := 0.0  # 0 sound .. 1 burnt through
@@ -125,7 +126,7 @@ func _init(kind := Fleet.DINGHY) -> void:
 	var visuals := BoatVisuals.new()
 	visuals.name = "Visuals"
 	add_child(visuals)
-	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "pulls", "hoists", "bilge", "aw_angle"]))
+	add_child(Sync.make("SyncFast", 0.05, ["net_pos", "net_rot", "rudder", "trims", "angles", "pulls", "hoists", "bilge", "aw_angle", "aw_speed"]))
 	add_child(Sync.make("SyncSlow", 0.2, ["sides", "board", "moored", "stations", "fire", "fire_at", "burnt", "sail_fires", "sail_burnt", "sunk"]))
 
 
@@ -573,6 +574,7 @@ func step_sails(dt: float) -> void:
 		var swing := SWING * minf(flow.length() / SWING_WIND, 1.0) * dt
 		if i == 0:
 			aw_angle = flag
+			aw_speed = flow.length()
 		if is_headsail(i):
 			swing_headsail(i, flag, swing)
 		else:
