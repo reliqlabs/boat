@@ -26,15 +26,14 @@ func _init(tongue_count: int, puff_count: int, glow_range: float) -> void:
 
 	soot = Blocks.paint()
 	soot.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	# Smoke lets light through, so a low sun behind it glows in it.
-	soot.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
-	soot.backlight_enabled = true
-	soot.backlight = Color(0.9, 0.9, 0.9)
+	soot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	# Black at the fire, grey, then white as it thins, and gone as haze.
 	var fade := Gradient.new()
 	fade.offsets = [0.0, 0.035, 0.09, 0.18, 0.34, 0.6, 1.0]
 	fade.colors = [Color(0.08, 0.07, 0.07), Color(0.20, 0.19, 0.19), Color(0.36, 0.35, 0.35), Color(0.55, 0.54, 0.54, 0.95), Color(0.78, 0.77, 0.78, 0.75), Color(0.92, 0.92, 0.94, 0.38), Color(0.97, 0.97, 1.0, 0.0)]
 	set_up(smoke, puff_count, SMOKE_LIFE, 1.0, soot, fade)
+	smoke.mesh = puff()
+	smoke.mesh.surface_set_material(0, soot)
 	smoke.draw_order = CPUParticles3D.DRAW_ORDER_VIEW_DEPTH
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smoke.spread = 5.0
@@ -52,6 +51,21 @@ func _init(tongue_count: int, puff_count: int, glow_range: float) -> void:
 	glow.position.y = 1.0
 	glow.visible = false
 	add_child(glow)
+
+
+# A block with its own soft shading: smoke is lit from all sides, so it takes its colour from the sky and the
+# sun as a whole and only this keeps its shape.
+func puff() -> ArrayMesh:
+	var b := Blocks.new()
+	b.add(Vector3.ONE, Transform3D.IDENTITY, Color.WHITE)
+	var data := b.st.commit_to_arrays()
+	for i in data[Mesh.ARRAY_COLOR].size():
+		var up: float = data[Mesh.ARRAY_NORMAL][i].y
+		var side: float = data[Mesh.ARRAY_NORMAL][i].x
+		data[Mesh.ARRAY_COLOR][i] = Color.WHITE * (0.82 + 0.16 * up + 0.05 * side)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	return mesh
 
 
 func set_up(p: CPUParticles3D, count: int, life: float, block: float, paint: Material, ramp: Gradient) -> void:
@@ -75,6 +89,8 @@ func burn(strength: float, spread: Vector3, big: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	paint.disable_fog = not camera or not Sea.covers(camera.global_position)
 	soot.disable_fog = paint.disable_fog
+	var light := DayCycle.skylight * 0.75 + DayCycle.sunlight * 0.45
+	soot.albedo_color = Color(minf(light.r, 1.0), minf(light.g, 1.0), minf(light.b, 1.0))
 	# Smoke already in the air drifts on after the fire is out.
 	var wind: Vector3 = Sea.wind(global_position)
 	smoke.gravity = wind * SMOKE_DRIFT

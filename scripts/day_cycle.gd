@@ -17,6 +17,7 @@ const MURK := 0.075  # and under water, where you can see some 25 m
 const DEEP := Color(0.10, 0.42, 0.48)  # sea water in full light
 
 static var skylight := Color.WHITE  # ambient light now
+static var sunlight := Color.WHITE  # direct light now
 
 var env := Environment.new()
 var dome := ShaderMaterial.new()
@@ -66,7 +67,8 @@ func _process(_delta: float) -> void:
 	var to_sun := turn * Vector3.RIGHT
 	sun.basis = Basis.looking_at(-to_sun, Vector3.BACK)
 	moon.basis = Basis.looking_at(to_sun, Vector3.BACK)
-	sun.light_color = blend(SUNLIGHT, height)
+	sunlight = blend(SUNLIGHT, height)
+	sun.light_color = sunlight
 	sun.visible = height > -0.12
 	moon.visible = height < 0.0
 	moon.light_energy = 0.14 * smoothstep(0.0, -0.2, height)
