@@ -24,6 +24,7 @@ func _ready() -> void:
 	test_the_dock_burns()
 	test_throws_land_where_the_arc_says()
 	test_fish_can_be_caught()
+	test_fishing_under_way()
 	test_lanterns_hang_slide_and_break()
 	test_momentum()
 	test_tumble()
@@ -360,6 +361,12 @@ func test_fish_can_be_caught() -> void:
 	var player := Player.new()
 	player.name = "1"
 	add_child(player)
+	# Low, or a big one has him off the dock.
+	var duck := InputEventKey.new()
+	duck.physical_keycode = KEY_CTRL
+	duck.pressed = true
+	Input.parse_input_event(duck)
+	Input.flush_buffered_events()
 	for place: String in ["dock", "boat"]:
 		player.respawn()
 		player.pos = world.dock_point(34.0, 0.0)
@@ -393,6 +400,52 @@ func test_fish_can_be_caught() -> void:
 		var count := items.all.size()
 		items.land_fish(0, 0.1)
 		check(items.all.size() == count, "the angler needs the rod to land another fish")
+	duck.pressed = false
+	Input.parse_input_event(duck)
+	Input.flush_buffered_events()
+	for node in get_children():
+		node.free()
+
+
+func test_fishing_under_way() -> void:
+	seed(5)
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new()
+	add_child(boat)
+	boat.reset(Transform3D(Basis.IDENTITY, Vector3(5000, 0.2, 5000)))
+	var items := Items.new()
+	add_child(items)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 1.2))
+	items.spawn(Items.ROD, 1.0, -1, player.feet(), -1, player.peer)
+	var fishing := player.fishing
+	fishing.mark = player.feet() + Vector3(0, 0, 8)
+	fishing.state = Fishing.CASTING
+	fishing.cast_t = 0.999
+	player._physics_process(1.0 / 60.0)
+	fishing.wait_t = 100.0
+	boat.global_position += Vector3(0, 0, -50)
+	player._physics_process(1.0 / 60.0)
+	var line := player.bobber - player.feet()
+	check(fishing.state == Fishing.WAITING and absf(Vector2(line.x, line.z).length() - 8.0) < 0.05 and line.z > 7.9, "the boat tows the float: %s" % line)
+	for low: bool in [true, false]:
+		player.crouch = low
+		player.pos = Vector3(0.0, boat.deck.floor_y, 1.4)
+		fishing.hook()
+		player.hooked = 3
+		fishing.pull = Fish.KINDS[3].pull
+		fishing.phase_t = 100.0
+		for i in 60:
+			if player.state == Player.WORLD:
+				break
+			player.tick_aboard(1.0 / 60.0)
+		if low:
+			check(player.state == Player.ABOARD and fishing.state == Fishing.FIGHT, "a crouching angler holds a big tuna")
+	check(player.state == Player.WORLD and player.limp and fishing.state == Fishing.IDLE, "a standing one goes in after it")
 	for node in get_children():
 		node.free()
 

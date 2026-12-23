@@ -7,12 +7,13 @@ enum { IDLE, CHARGING, CASTING, WAITING, BITE, FIGHT }
 const CHARGE_TIME := 1.2
 const CAST_MIN := 4.0
 const CAST_MAX := 18.0
-const LEASH := 30.0  # m, a waiting line is dropped beyond this
 const SPOOL := 40.0  # m of line
 const LAND_AT := 2.0
 const STRIKE_TIME := 1.5  # s to click once it bites
 const LINE_LIMIT := 600.0  # N
 const SNAP_TIME := 0.6
+const JERK_TIME := 0.28  # s, and then a run's first jerk is over; too short to snap the line
+const JERK := 2.6  # times its pull
 const HOLD_STANDING := 250.0  # N an angler resists before being dragged
 const HOLD_CROUCHED := 500.0
 
@@ -24,7 +25,7 @@ var cast_t := 0.0  # 0 at the rod .. 1 in the water
 var wait_t := 0.0
 var pull := 0.0
 var stamina := 0.0
-var dist := 0.0
+var dist := 0.0  # m of line out
 var dir := Vector2.ZERO
 var running: bool:
 	get:
@@ -69,16 +70,17 @@ func tick(dt: float) -> void:
 			cast_t = minf(1.0, cast_t + dt / (0.25 + 0.04 * angler.feet().distance_to(mark)))
 			angler.bobber = lob(mark, cast_t)
 			if cast_t == 1.0:
+				var line := mark - angler.feet()
+				dist = Vector2(line.x, line.z).length()
 				wait_for_bite()
 		WAITING:
 			wait_t -= dt
 			var nibble := maxf(0.0, 1.0 - absf(wait_t - 0.9) * 7.0) + maxf(0.0, 1.0 - absf(wait_t - 0.4) * 7.0)
 			float_bobber(-0.14 * nibble)
-			if angler.eye().distance_to(angler.bobber) > LEASH:
-				stop("out of line.")
-			elif wait_t <= 0.0:
+			if wait_t <= 0.0:
 				state = BITE
 				angler.bite_t = STRIKE_TIME
+			tow()
 		BITE:
 			angler.bite_t -= dt
 			var cycle := fposmod(STRIKE_TIME - angler.bite_t, 0.5)
@@ -88,6 +90,8 @@ func tick(dt: float) -> void:
 			elif angler.bite_t <= 0.0:
 				angler.say("it got away.")
 				wait_for_bite()
+			else:
+				tow()
 		FIGHT:
 			fight(dt, down)
 
@@ -146,6 +150,18 @@ func wait_for_bite() -> void:
 	wait_t = randf_range(3.0, 12.0)
 
 
+# A moving boat drags the float along behind it.
+func tow() -> void:
+	var line := (angler.bobber - angler.feet()) * Vector3(1, 0, 1)
+	var taut := line.length() - dist
+	if taut <= 0.01:
+		return
+	angler.bobber -= line.normalized() * taut
+	var at := angler.bobber
+	if World.instance.ground_height(at.x, at.z) > Sea.height(at.x, at.z) - 0.3:
+		stop("no water there.")
+
+
 func float_bobber(offset: float) -> void:
 	angler.bobber.y = Sea.height(angler.bobber.x, angler.bobber.z) + offset
 
@@ -190,7 +206,10 @@ func fight(dt: float, reeling: bool) -> void:
 	elif running:
 		stamina -= 0.5 * dt
 
-	angler.tension = lerpf(angler.tension, target, 1.0 - exp(-6.0 * dt))
+	var jerk := running and angler.run_time < JERK_TIME
+	if jerk:
+		target = pull * JERK
+	angler.tension = lerpf(angler.tension, target, 1.0 - exp((-20.0 if jerk else -6.0) * dt))
 	dir = dir.rotated(randf_range(-1.0, 1.0) * deg_to_rad(20.0) * dt)
 	var surge := sin(PI * clampf(angler.run_time, 0.0, 1.0))
 	var across := Vector3(-dir.y, 0.0, dir.x)

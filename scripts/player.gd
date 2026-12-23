@@ -669,6 +669,11 @@ func tick_aboard(dt: float) -> void:
 
 # A long step carries you onto a pier or the next boat. Otherwise you go in.
 func leave_boat(walk: Vector2) -> void:
+	# The fish won.
+	if fishing.drag() != Vector2.ZERO:
+		vy = 2.0
+		to_world(true)
+		return
 	var step := walk.normalized().rotated(-boat.global_rotation.y) * 0.8
 	var ashore := feet() + Vector3(step.x, 0.0, step.y)
 	to_world(false, ashore)
