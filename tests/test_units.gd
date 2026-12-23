@@ -16,6 +16,8 @@ func _ready() -> void:
 	test_world()
 	test_day()
 	test_no_free_jump_from_a_post()
+	test_click_and_ahoy()
+	test_long_body()
 	test_the_dock_burns()
 	test_throws_land_where_the_arc_says()
 	test_fish_can_be_caught()
@@ -222,6 +224,119 @@ func click(down: bool) -> void:
 	e.pressed = down
 	Input.parse_input_event(e)
 	Input.flush_buffered_events()
+
+
+func test_click_and_ahoy() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new()
+	add_child(boat)
+	add_child(Items.new())
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	var dt := 1.0 / 60.0
+	player.to_boat(boat, Player.ABOARD, Vector3(0, boat.deck.floor_y, 0.3))
+	player.yaw = PI
+	player.pitch = -PI / 4.0
+	player._physics_process(dt)
+	click(true)
+	player._physics_process(dt)
+	check(boat.station_of(1) == "tiller", "click takes the tiller")
+	player.pitch = 0.0
+	player._physics_process(dt)
+	check(not player.pointing, "taking the tiller does not turn into pointing")
+	click(false)
+	player._physics_process(dt)
+	click(true)
+	player._physics_process(dt)
+	check(player.pointing and boat.station_of(1) == "tiller", "click at the tiller points without letting go")
+	click(false)
+	player.interact()
+	player._physics_process(dt)
+	check(not player.pointing, "releasing the button lowers the arm")
+
+	var mate := Player.new()
+	mate.name = "2"
+	add_child(mate)
+	mate.pos = player.feet() + Vector3.BACK * 4.0
+	click(true)
+	player._physics_process(dt)
+	check(player.pointing and player.voice.stream != null, "pointing at a crewmate calls out")
+	player.voice.stream = null
+	for i in 60:
+		player._physics_process(dt)
+	check(player.voice.stream == null, "holding the point does not repeat the call")
+	click(false)
+	player._physics_process(dt)
+	mate.pos = player.feet() + Vector3.FORWARD * 4.0
+	click(true)
+	player._physics_process(dt)
+	check(player.pointing and player.voice.stream == null, "no greeting behind the player")
+	mate.pos = player.feet() + Vector3.BACK * 4.0
+	mate.state = Player.DEAD
+	player._physics_process(dt)
+	check(player.voice.stream == null, "no greeting for a dead crewmate")
+	mate.state = Player.WORLD
+	player._physics_process(dt)
+	check(player.voice.stream != null, "a new gesture can greet the same crewmate")
+	click(false)
+	for node in get_children():
+		node.free()
+
+
+func test_long_body() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new()
+	add_child(boat)
+	add_child(Items.new())
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	var step := InputEventKey.new()
+	step.keycode = KEY_W
+	step.physical_keycode = KEY_W
+	step.pressed = true
+	Input.parse_input_event(step)
+	Input.flush_buffered_events()
+	var walked := []
+	var sheet := []
+	var hoisted := []
+	var height := []
+	for stocky: bool in [false, true]:
+		boat.clear_state()
+		player.stocky = stocky
+		player.crouch = false
+		player.to_boat(boat, Player.ABOARD, Vector3(0, boat.deck.floor_y, 0.5))
+		player.yaw = 0.0
+		for i in 15:
+			player.tick_aboard(1.0 / 60.0)
+		walked.append(0.5 - player.pos.z)
+		player.crouch = true
+		height.append(boat.gather_loads()[0][0].y - player.feet().y)
+		boat.req_station("halyard:0")
+		boat.req_station("sheet:0")
+		boat.station_axis_in("sheet:0", 1.0)
+		var start := boat.trims[0]
+		boat.step_controls(0.25)
+		sheet.append(start - boat.trims[0])
+		var ticks := 15
+		while boat.hoists[0] < 1.0 and ticks < 180:
+			boat.step_controls(1.0 / 60.0)
+			ticks += 1
+		hoisted.append(ticks)
+	step.pressed = false
+	Input.parse_input_event(step)
+	Input.flush_buffered_events()
+	check(walked[1] > 0.0 and is_equal_approx(walked[1], walked[0] * 2.0 / 3.0), "short legs walk less far: %s m" % [walked])
+	check(sheet[0] > 0.0 and is_equal_approx(sheet[1], sheet[0] * 1.7), "the long body sheets in faster: %s rad" % [sheet])
+	check(hoisted[0] < 180 and absi(hoisted[0] - roundi(hoisted[1] * 1.7)) <= 2, "the long body hoists faster: %s ticks" % [hoisted])
+	check(is_equal_approx(height[1] - height[0], 0.2), "the long body crouches higher: %s m" % [height])
+	for node in get_children():
+		node.free()
 
 
 # With the real mouse button, from the dock and from a boat: cast, wait, strike, and reel while the line holds.

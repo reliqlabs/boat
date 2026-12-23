@@ -7,6 +7,7 @@ const BY_THE_LEE := deg_to_rad(165.0)  # the boom keeps its side until the wind 
 const JIB_MIN := deg_to_rad(10.0)
 const JIB_MAX := deg_to_rad(80.0)
 const HOIST_TIME := 2.0
+const STOCKY_RATE := 1.7
 const LINE_REACH := 4.0  # m from a cleat to the pier
 const SHOVE := 0.6  # m/s
 const CE_UP := 0.36  # where a sail's force acts, as a share of its height and foot
@@ -56,6 +57,7 @@ var sunk := false
 var axis := {}  # station name -> input in [-1, 1]
 var board_target := 1.0
 var hoist_targets := PackedFloat32Array()
+var hoist_rates := PackedFloat32Array()  # set by the last person to pull each halyard
 var lines := []  # mooring lines: [cleat (boat-local), tie (world), scope]
 var extra_loads := []  # [local_point, mass]; tests and debugging
 var sink_t := 0.0
@@ -148,6 +150,8 @@ func clear_state() -> void:
 	sides.fill(0)
 	hoists.resize(spec.masts.size())
 	hoist_targets.resize(spec.masts.size())
+	hoist_rates.resize(spec.masts.size())
+	hoist_rates.fill(1.0)
 	hoists.fill(0.0)
 	hoist_targets.fill(0.0)
 	board = 1.0
@@ -245,6 +249,7 @@ func req_station(station: String) -> void:
 		"halyard":
 			var mast := station.get_slice(":", 1).to_int()
 			hoist_targets[mast] = 1.0 - hoist_targets[mast]
+			hoist_rates[mast] = STOCKY_RATE if p.stocky else 1.0
 		"moor":
 			if moored:
 				cast_off()
@@ -347,6 +352,14 @@ func rudder_at() -> Vector3:
 	return Vector3(0, -0.5, 1.95) * size
 
 
+func sheet_pull(station: String) -> float:
+	var pull: float = axis.get(station, 0.0)
+	if pull == 0.0:
+		return 0.0
+	var hand := crew(stations.get(station, 0))
+	return pull * STOCKY_RATE if hand and hand.stocky else pull
+
+
 func step_controls(dt: float) -> void:
 	if stations.has("tiller"):
 		# A real tiller: pushed to starboard, the boat turns to port.
@@ -358,23 +371,23 @@ func step_controls(dt: float) -> void:
 
 	for i in trims.size():
 		if is_headsail(i):
-			step_headsail_sheet(i, axis.get("port:%d" % i, 0.0), -1, dt)
-			step_headsail_sheet(i, axis.get("starboard:%d" % i, 0.0), 1, dt)
+			step_headsail_sheet(i, sheet_pull("port:%d" % i), -1, dt)
+			step_headsail_sheet(i, sheet_pull("starboard:%d" % i), 1, dt)
 		else:
-			var a: float = axis.get("sheet:%d" % i, 0.0)
+			var a := sheet_pull("sheet:%d" % i)
 			trims[i] = clampf(trims[i] - a * deg_to_rad(25 if a > 0.0 else 45) * dt, deg_to_rad(5), deg_to_rad(85))
 
 	board = move_toward(board, board_target, dt)
 	for i in hoists.size():
-		hoists[i] = move_toward(hoists[i], hoist_targets[i], dt / HOIST_TIME)
+		hoists[i] = move_toward(hoists[i], hoist_targets[i], dt * hoist_rates[i] / HOIST_TIME)
 
 
 func step_headsail_sheet(i: int, a: float, side: int, dt: float) -> void:
 	if a > 0.0 and sides[i] != -side:
 		sides[i] = side
-		trims[i] = maxf(JIB_MIN, trims[i] - deg_to_rad(25) * dt)
+		trims[i] = maxf(JIB_MIN, trims[i] - a * deg_to_rad(25) * dt)
 	elif a < 0.0 and sides[i] == side:
-		trims[i] += deg_to_rad(45) * dt
+		trims[i] -= a * deg_to_rad(45) * dt
 		if trims[i] >= JIB_MAX:
 			trims[i] = JIB_MAX
 			sides[i] = 0
@@ -398,7 +411,8 @@ func gather_loads() -> Array:
 		if not p.is_on_boat() or p.boat_id != id or p.is_airborne():
 			continue
 		var low := p.crouch or p.state == Player.CLIMB or station_of(p.peer) != ""
-		crew_points[p.peer] = crew_point(p.pos, 0.45 if low else 0.9)
+		var crouched := 0.65 if p.stocky else 0.45
+		crew_points[p.peer] = crew_point(p.pos, crouched if low else 0.9)
 		loads.append([crew_points[p.peer], Player.MASS])
 	if Items.instance:
 		for it: Dictionary in Items.instance.all.values():
@@ -498,12 +512,14 @@ func swing_headsail(i: int, flag: float, swing: float) -> void:
 	angles[i] = wrapf(angles[i] + clampf(wrapf(flag - angles[i], -PI, PI), -swing, swing), -PI, PI)
 
 
-# Throws standing crew caught by a boom as it swept from one angle to the current one.
+# Throws crew caught by the boom between its previous and current angles.
 func knock_crew(i: int, from: float) -> void:
 	var boom := angles[i]
 	var mast_z: float = spec.masts[spec.sails[i].mast].x
 	for p: Player in Player.all.values():
-		if not crew(p.peer) or p.crouch or station_of(p.peer) != "" or Sea.time - knocked_at.get(p.peer, -INF) < 1.5:
+		if not crew(p.peer) or station_of(p.peer) != "" or Sea.time - knocked_at.get(p.peer, -INF) < 1.5:
+			continue
+		if p.crouch and (not p.stocky or spec.sails[i].low - deck.floor_y >= 1.4):
 			continue
 		var rel := Vector2(p.pos.x, p.pos.z - mast_z)
 		var ang := atan2(rel.x, rel.y)

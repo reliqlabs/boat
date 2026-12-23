@@ -212,6 +212,7 @@ func fight(dt: float, reeling: bool) -> void:
 func drag() -> Vector2:
 	if state != FIGHT:
 		return Vector2.ZERO
-	var spare := angler.tension - (HOLD_CROUCHED if angler.crouch else HOLD_STANDING)
+	var hold := HOLD_CROUCHED if angler.crouch else HOLD_STANDING
+	var spare := angler.tension - hold * (1.6 if angler.stocky else 1.0)
 	var toward := (angler.boat.to_local(angler.bobber) if angler.is_on_boat() else angler.bobber) - angler.pos
 	return Vector2(toward.x, toward.z).normalized() * maxf(0.0, spare) / Player.MASS

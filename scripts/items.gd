@@ -166,7 +166,7 @@ func throw_held(dir: Vector3) -> void:
 # [position, velocity] of something leaving a player's right hand. Off to the side, so the arc of a throw
 # does not hide behind itself.
 func launch(p: Player, kg: float, dir: Vector3) -> Array:
-	var vel := dir * THROW / (1.0 + kg / 8.0)
+	var vel := dir * THROW * (1.3 if p.stocky else 1.0) / (1.0 + kg / 8.0)
 	if p.is_on_boat():
 		vel += p.boat.linear_velocity
 	return [p.feet() + Vector3.UP * p.eye_height() * 0.85 + dir * 0.3 + dir.cross(Vector3.UP).normalized() * 0.35, vel]

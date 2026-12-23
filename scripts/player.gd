@@ -1,6 +1,7 @@
 class_name Player extends Node3D
 
 enum { WORLD, ABOARD, CLIMB, DEAD }
+enum Click { UP, TOOL, USE, POINT }
 const MASS := 75.0
 const WALK := 2.5
 const CREEP := 1.2  # crouching and walking on the bottom
@@ -19,7 +20,9 @@ const LOOK_SPEED := 0.0022
 const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
 const BAIL_COOLDOWN := 0.8
+const HAIL_RANGE := 40.0
 
+static var calls: Array[AudioStream] = []
 static var mine: Player
 static var all := {}  # peer id -> Player
 
@@ -29,6 +32,7 @@ var pos := Vector3.ZERO  # feet; boat-local when ABOARD or CLIMB, world otherwis
 var yaw := 0.0  # relative to the boat when ABOARD or CLIMB, world otherwise
 var pitch := 0.0
 var crouch := false
+var stocky := false
 var pointing := false
 var bobber := Vector3.INF  # world; INF means no line out
 var tension := 0.0  # N
@@ -63,8 +67,13 @@ var note_t := 0.0
 var fishing := Fishing.new(self)
 var aiming := false  # G is down; letting go throws
 var arc: ThrowArc
+var click_mode := Click.UP
+var greeted := {}  # peer ids, cleared when the arm comes down
+var hail_t := 0.0
+var take := 0
 
 var body: Figure
+var voice := AudioStreamPlayer3D.new()
 var label := Label3D.new()
 var line: Hooked
 var camera: Camera3D
@@ -73,7 +82,7 @@ var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
 
 
 func _init() -> void:
-	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "pointing", "bobber", "tension",
+	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "stocky", "pointing", "bobber", "tension",
 		"bite_t", "hooked", "hooked_kg", "run_time", "display_name"]))
 
 
@@ -97,12 +106,28 @@ static func caller(node: Node) -> Player:
 	return all.get(id if id != 0 else node.multiplayer.get_unique_id())
 
 
-func _ready() -> void:
-	body = Figure.new(peer)
+func build_body() -> void:
+	var old := body
+	body = Figure.new(peer, stocky)
 	add_child(body)
+	if old:
+		body.visible = old.visible
+		if not camera:
+			voice.reparent(body.head, false)
+		old.free()
+
+
+func _ready() -> void:
+	build_body()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(label)
+	if calls.is_empty():
+		for i in 3:
+			calls.append(load("res://assets/ahoy_%d.wav" % i))
+	voice.max_distance = HAIL_RANGE + 5.0
+	voice.unit_size = 12.0
 	if not is_multiplayer_authority():
+		body.head.add_child(voice)
 		return
 	mine = self
 	body.visible = false
@@ -111,6 +136,9 @@ func _ready() -> void:
 	camera.far = 3000.0
 	add_child(camera)
 	camera.make_current()
+	camera.add_child(voice)
+	take = hash(peer) % calls.size()
+	add_child(Highlight.new())
 	arc = ThrowArc.new()
 	add_child(arc)
 	display_name = Net.steam.getPersonaName() if Net.steam else "player %s" % name
@@ -144,7 +172,9 @@ func feet() -> Vector3:
 
 
 func eye_height() -> float:
-	return 0.9 if crouch else 1.6
+	if crouch:
+		return 1.3 if stocky else 0.9
+	return 1.6
 
 
 # Where the player looks from and to. Taken from the simulated state, because the camera only moves once per
@@ -162,6 +192,8 @@ func heading() -> float:
 
 
 func _process(delta: float) -> void:
+	if body.stocky != stocky:
+		build_body()
 	# Smooth remote players, but not across a change of coordinate frame.
 	var frame := [state, boat_id]
 	if is_multiplayer_authority() or frame != shown_frame:
@@ -218,11 +250,14 @@ func move_dir() -> Vector2:
 # Heavy items slow their carrier down.
 func burden() -> float:
 	var haul := Items.instance.held_by(peer)
-	return clampf(1.0 - haul.kg / 120.0, 0.15, 1.0) if haul else 1.0
+	if not haul:
+		return 1.0
+	var penalty := clampf(haul.kg / 120.0, 0.0, 0.85)
+	return 1.0 - penalty * (0.5 if stocky else 1.0)
 
 
 func walk_speed() -> float:
-	return (CREEP if crouch or in_water else WALK) * burden()
+	return (CREEP if crouch or in_water else WALK) * burden() * (2.0 / 3.0 if stocky else 1.0)
 
 
 func is_airborne() -> bool:
@@ -251,6 +286,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		yaw = wrapf(yaw - event.screen_relative.x * LOOK_SPEED, -PI, PI)
 		pitch = clampf(pitch - event.screen_relative.y * LOOK_SPEED, -deg_to_rad(85), deg_to_rad(85))
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		read_click(event.pressed)
 	elif event is InputEventKey and not event.pressed and event.physical_keycode == KEY_G and aiming:
 		aiming = false
 		Items.instance.throw_held.rpc_id(1, look_dir())
@@ -276,7 +313,6 @@ func _physics_process(dt: float) -> void:
 	note_t = maxf(0.0, note_t - dt)
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = key(KEY_CTRL) and not in_water
-	pointing = key(KEY_F) and state != DEAD
 	stun = maxf(0.0, stun - dt)
 	match state:
 		ABOARD:
@@ -289,6 +325,67 @@ func _physics_process(dt: float) -> void:
 			dead_t -= dt
 			if dead_t <= 0.0:
 				respawn()
+	if can_target():
+		pick_target()
+	read_click(clicking())
+	pointing = state != DEAD and (key(KEY_F) or click_mode == Click.POINT)
+	hail_t = maxf(0.0, hail_t - dt)
+	if not pointing:
+		greeted.clear()
+	elif hail_t == 0.0:
+		greet()
+
+
+# A press keeps its job until release, even if it puts a tool in the player's hand.
+func read_click(down: bool) -> void:
+	if not down or state == DEAD:
+		click_mode = Click.UP
+	elif click_mode == Click.UP:
+		if state == ABOARD and boat.station_of(peer) != "":
+			click_mode = Click.POINT
+		elif Items.instance.held_kind(peer) in [Items.ROD, Items.BUCKET]:
+			click_mode = Click.TOOL
+		elif aim != "" or aim_item != 0 or aim_hook >= 0:
+			click_mode = Click.USE
+			interact()
+		else:
+			click_mode = Click.POINT
+
+
+func greet() -> void:
+	var from := eye()
+	var dir := look_dir()
+	var best := INF
+	var target := 0
+	for id: int in all:
+		var other: Player = all[id]
+		if other == self or other.state == DEAD:
+			continue
+		# At their horizontal distance, aim anywhere from boots to head.
+		var to := other.feet() - from
+		var along := (to.x * dir.x + to.z * dir.z) / (dir.x * dir.x + dir.z * dir.z)
+		to.y = clampf(dir.y * along, to.y, to.y + other.eye_height() + 0.2)
+		var distance := to.length()
+		if distance > HAIL_RANGE or dir.dot(to) <= 0.0:
+			continue
+		var angle := dir.angle_to(to)
+		if angle < best and angle <= deg_to_rad(4.0) + atan2(0.28, distance):
+			best = angle
+			target = id
+	if target != 0 and not greeted.has(target):
+		greeted[target] = true
+		hail_t = 0.8
+		ahoy.rpc(take)
+		take = (take + 1) % calls.size()
+
+
+@rpc("authority", "call_local", "reliable")
+func ahoy(index: int) -> void:
+	if index < 0 or index >= calls.size():
+		return
+	voice.stream = calls[index]
+	voice.pitch_scale = 0.92 + (hash(peer) % 13) * 0.01 + index * 0.02
+	voice.play()
 
 
 func interact() -> void:
@@ -324,9 +421,17 @@ func aim_angle(target: Vector3) -> float:
 	return angle if to.length() <= AIM_RANGE and angle <= AIM_CONE else INF
 
 
+func can_target() -> bool:
+	if paused:
+		return false
+	if state == ABOARD:
+		return not boat.sunk and boat.station_of(peer) == ""
+	return state == WORLD and not in_water
+
+
 func pick_target() -> void:
 	var nearest := INF
-	if state == ABOARD:
+	if state == ABOARD and not is_flying():
 		for station: String in boat.places:
 			var at: Vector2 = boat.places[station]
 			if boat.stations.has(station) or at.distance_to(Vector2(pos.x, pos.z)) > Boat.REACH:
@@ -341,6 +446,8 @@ func pick_target() -> void:
 	var held := Items.instance.held_kind(peer)
 	if held == Items.LANTERN and state == ABOARD:
 		for i in boat.hooks.size():
+			if (boat.hooks[i] + Vector3.DOWN * Items.CORD).distance_to(pos) > Items.REACH:
+				continue
 			var angle := aim_angle(boat.to_global(boat.hooks[i] + Vector3.DOWN * 0.15))
 			if angle < nearest and Items.instance.hook_free(boat, i):
 				nearest = angle
@@ -380,6 +487,8 @@ func work_station(station: String) -> void:
 
 
 func use_item(dt: float) -> void:
+	if click_mode == Click.USE or click_mode == Click.POINT:
+		return
 	var kind := Items.instance.held_kind(peer)
 	if kind == Items.ROD:
 		fishing.tick(dt)
@@ -407,7 +516,6 @@ func tick_aboard(dt: float) -> void:
 		fishing.stop()
 		work_station(station)
 		return
-	pick_target()
 	use_item(dt)
 	var walk := Vector2.ZERO if stun > 0.0 else move_dir()
 	var p := Vector2(pos.x, pos.z)
@@ -505,7 +613,6 @@ func tick_world(dt: float) -> void:
 	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
 	if not in_water:
 		sink_t = 0.0
-		pick_target()
 		use_item(dt)
 		var fall := -vy
 		if not jumped:

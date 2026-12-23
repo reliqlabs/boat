@@ -1,6 +1,6 @@
 class_name HUD extends CanvasLayer
 
-const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\ng  hold, throw\nq  put down\nf  point\nesc  menu"
+const KEYS := "wasd  move\nctrl  crouch\nspace  jump\ne  use\ng  hold, throw\nq  put down\nclick  use, point\nesc  menu"
 const HOW_TO := {
 	Items.BUCKET: "click to bail. puts out fires.",
 	Items.LANTERN: "flammable.",
@@ -17,6 +17,7 @@ var info := Label.new()
 var keys := Label.new()
 var status := Label.new()
 var panel := PanelContainer.new()
+var body_button: Button
 
 
 func _ready() -> void:
@@ -72,6 +73,8 @@ func build_panel() -> void:
 	box.custom_minimum_size.x = 180
 	panel.add_child(box)
 	add_button(box, "resume", toggle_pause)
+	body_button = add_button(box, "", func() -> void:
+		Player.mine.stocky = not Player.mine.stocky)
 	if Net.steam and Net.lobby_id != 0:
 		add_button(box, "invite", Net.invite)
 	if multiplayer.is_server():
@@ -82,11 +85,12 @@ func build_panel() -> void:
 	add_button(box, "quit", get_tree().quit)
 
 
-func add_button(box: Container, text: String, action: Callable) -> void:
+func add_button(box: Container, text: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.pressed.connect(action)
 	box.add_child(button)
+	return button
 
 
 func toggle_pause() -> void:
@@ -104,6 +108,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _process(_delta: float) -> void:
 	dot.position = (tint.size - dot.size) / 2.0
 	var p := Player.mine
+	if panel.visible:
+		body_button.visible = p != null
+		if p:
+			body_button.text = "body: long body" if p.stocky else "body: long legs"
 	if not p:
 		status.text = "connecting."
 		return
