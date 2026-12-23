@@ -2,8 +2,72 @@ extends Stage
 
 
 func action() -> void:
+	await underwater()
+	cut()
+	weather(0.0, 10.0)
+	Sea.storm_override = 1.0
+	var surge := downwind()
+	var across := surge.cross(Vector3.UP)
+	# Start 16 m ahead of the breaking stretch of the 10:00 swell.
+	var at := surge * 7.91 - across * 18.0
+	var bow := Sea.wind(at).normalized().rotated(Vector3.UP, deg_to_rad(-12.0))
+	var b := put_boat(DINGHY_2, at, bow, 8.5)
+	trimmed[b] = false
+	b.trims.fill(deg_to_rad(30.0))
+	b.angles.fill(-deg_to_rad(30.0))
+	var helm := crew(b, b.places.tiller, -0.2)
+	helm.stocky = true
+	post(helm, b, "tiller")
+	var lookout := crew(b, Vector2(-0.2, -1.1), 1.4)
+	lookout.keys[KEY_CTRL] = true
+	var mate := crew(b, b.places["starboard:1"], 0.4)
+	post(mate, b, "starboard:1")
+	mate.keys[KEY_W] = true
+	var skipper := crew(b, Vector2(-0.08, 0.54), -0.3)
+	skipper.keys[KEY_F] = true
+	course(b, bow.rotated(Vector3.UP, 2.2))
+	for i in range(-12, 252):
+		if i == 0:
+			roll("capsize")
+		if i == 38:
+			lookout.keys.clear()
+			lookout.keys[KEY_F] = true
+		if i < 95:
+			face(lookout, b.global_position - surge * 4.0 + Vector3.UP * 3.0)
+			helm.yaw = -0.5 + sin(i * 0.08) * 0.3
+			skipper.pitch = 0.1 + 0.22 * sin(i * 0.09)
+		if i == 65:
+			b.release_station("starboard:1")
+			mate.keys.clear()
+		if i == 120:
+			b.release_station("tiller")
+			courses.erase(b)
+		var here := b.global_position
+		if i == 40:
+			assert(b.global_basis.y.y > 0.90 and skipper.is_on_boat())
+		if i == 110:
+			assert(Sea.current(here).length() > 4.0 and skipper.limp)
+			assert(bow.angle_to(-b.global_basis.z) > deg_to_rad(60))
+		if i == 130 or i == 230:
+			print("Roll at frame %d: %.1f degrees" % [i, rad_to_deg(atan2(-b.global_basis.x.y, b.global_basis.y.y))])
+			assert(b.global_basis.y.y < 0.0)
+		if i == 230:
+			assert(helm.in_water and mate.in_water and lookout.in_water and skipper.in_water)
+		var k := smoothstep(65, 155, i)
+		var chase := smoothstep(148, 235, i)
+		var leap := smoothstep(48, 86, i) * (1.0 - smoothstep(90, 130, i))
+		var eye := here + surge * (3.2 - 2.2 * k - 3.7 * chase) + across * (3.8 + 0.7 * k + 1.45 * leap)
+		eye.y = maxf(here.y + 1.65 + 1.65 * k + 2.3 * leap - 1.25 * chase, Sea.height(eye.x, eye.z) + 1.4)
+		var focus := here + Vector3.UP * (1.2 - 0.95 * k + 0.45 * leap) + surge * (1.1 * k - 3.45 * chase)
+		look_from(eye, focus, 53.0)
+		await get_tree().physics_frame
+
+
+func underwater() -> void:
 	weather(17.0, 14.0)
 	var at := open_water()
+	# Sea life gathers where the camera first goes under.
+	look_from(at + Vector3(0, 6, 1), at)
 	var bow := Sea.wind(at).normalized().rotated(Vector3.UP, deg_to_rad(-20.0))
 	var b := put_boat(DINGHY, at, bow, 8.5)
 	trimmed[b] = false
@@ -30,8 +94,6 @@ func action() -> void:
 	await secs(0.1)
 	for i in range(-6, 252):
 		var t := i / 60.0
-		if i == 0:
-			roll("capsize")
 		if i < 52:
 			me.yaw = -0.15 - t
 			me.pitch = 0.13 + 0.11 * sin(6.0 * t)
@@ -53,27 +115,21 @@ func action() -> void:
 		if i == 126:
 			b.release_station("tiller")
 			courses.erase(b)
-		if i == 115:
-			shake(0.021)
-		var k := smoothstep(0.2, 2.5, t)
-		var eye := b.global_position + Vector3(-3.0 - 0.75 * k, 1.15 + 0.55 * k, -1.7 - 2.35 * k)
-		var focus := b.global_position + Vector3(-0.35 * k, 1.0 - 0.68 * k, -1.85 * smoothstep(1.0, 3.5, t))
-		look_from(eye, focus, 50.0)
-		await secs(1.0 / 60.0)
-	cut()
+		await get_tree().physics_frame
 	await secs(2.6)
 	for i in range(-36, 156):
 		if i == 0:
+			assert(me.in_water and Sea.covers(cam.global_position))
 			roll("under")
 		var t := i / 60.0
-		var focus := me.feet() + Vector3(-0.08, 1.08, 0.46)
-		focus.y = lerpf(focus.y, -2.9, 0.23)
-		look_from(focus + Vector3(1.67 - t * 0.63, -0.55, -2.93 + t * 0.12), focus, 58.0)
+		var focus := me.feet() + Vector3(-0.08, 1.22, 0.46)
+		focus.y = lerpf(focus.y, -2.9, 0.09)
+		look_from(focus + Vector3(1.67 - t * 0.63, -0.55, -2.93 + t * 0.12), focus, 60.0)
 		await secs(1.0 / 60.0)
 
 
 # The host receives the boom hit. Show the same body animation its peers see.
 func _process(dt: float) -> void:
 	super(dt)
-	if me and me.body.visible:
+	if me and me.body.visible and not me.limp and not me.body.doll:
 		me.body.animate(me, me.shown_pos, dt)

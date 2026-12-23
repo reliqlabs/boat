@@ -45,6 +45,8 @@ awk '/^ROLL/ { from[$2] = $3 } /^CUT/ { print $2, from[$2], $3 }' "$LOG" | while
 	N=$(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$OUT/clips/$CLIP.mp4")
 	STEP=$((N / 12)); [ $STEP -lt 1 ] && STEP=1
 	ffmpeg -nostdin -v error -y -i "$OUT/clips/$CLIP.mp4" -vf "select=not(mod(n\,$STEP)),scale=640:-1:flags=neighbor,tile=4x3:padding=4" -frames:v 1 "$OUT/sheets/$CLIP.png"
+	# macOS stops drawing a covered window.
+	ffmpeg -nostdin -i "$OUT/clips/$CLIP.mp4" -vf freezedetect=n=0.0005:d=0.1 -an -f null - 2>&1 | grep -q freeze_start && echo "ERROR: $CLIP froze, film it again"
 	echo "clip $CLIP: $N frames, $OUT/clips/$CLIP.mp4, sheet every $STEP frames in $OUT/sheets/$CLIP.png"
 done
 rm -f "$WORK/film.avi"

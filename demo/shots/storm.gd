@@ -35,10 +35,12 @@ func action() -> void:
 			b.axis["sheet:0"] = 0.7
 			b.axis["port:2"] = -0.75
 		face(lookout, b.to_global(Vector3(0, 5.5, -1.0)))
-		var push := smoothstep(38.0, 96.0, i)
-		var eye := b.position - side * (10.3 - 5.1 * push) + bow * (2.8 - i * 0.051)
-		eye.y = Sea.height(eye.x, eye.z) + 1.6 + 2.25 * smoothstep(12.0, 43.0, i)
-		var aim := b.position + Vector3.UP * (2.92 - 1.75 * push) - bow * (0.65 - 0.96 * push)
-		look_from(eye, aim, 61.0 - 2.0 * push)
+		var push := smoothstep(41.0, 88.0, i)
+		var sky := smoothstep(7.0, 29.0, i) - smoothstep(37.0, 67.0, i)
+		var eye := b.position - side * (7.2 - 2.0 * push - 1.4 * sky) - bow * (0.6 + i * 0.019)
+		eye.y = Sea.height(eye.x, eye.z) + 0.88 + 2.94 * smoothstep(28.0, 55.0, i)
+		var aim := b.position + Vector3.UP * (2.8 - 1.6 * push) - bow * (0.12 - 0.45 * push)
+		aim.y = lerpf(aim.y, eye.y + 5.93, sky)
+		look_from(eye, aim, 69.0 + 52.0 * sky - 10.0 * push)
 		if i >= 30: assert(b.sail_fires[0] > 0.0 and b.sail_fires[2] > 0.0)
 		await get_tree().physics_frame

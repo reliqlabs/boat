@@ -61,22 +61,3 @@ func action() -> void:
 	cut()
 	assert(b.bailed_at.has(me.peer) and b.fire > 0.0)
 	assert(jumper.state == Player.WORLD and diver.state == Player.WORLD)
-
-	# Start a fresh fire clear of the first take's smoke.
-	weather(7.5, 17.76 - 15.5 * 24.0 / DayCycle.DAY)
-	b = put_boat(SCHOONER, open_water() + Vector3.BACK * 255, Vector3.FORWARD, 3.4)
-	post(skipper, b, "tiller")
-	b.ignite(Vector3(0, b.deck.floor_y, 2.8))
-	await secs(15.4)
-	var eye := b.global_position + Vector3(35.0, 3.1, -21.0)
-	var aim := b.global_position + Vector3(0.0, 17.0, 1.0)
-	look_from(eye, aim, 63.0)
-	await secs(0.1)
-	assert(b.fire > 0.75)
-	roll("burn_wide")
-	for i in 150:
-		face(skipper, me.eye())
-		face(me, b.to_global(b.fire_at))
-		me.body.animate(me, me.pos, 1.0 / 60)
-		look_from(eye + Vector3.BACK * i / 30.0, aim, 63.0)
-		await secs(1.0 / 60)

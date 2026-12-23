@@ -34,10 +34,10 @@ func action() -> void:
 	runner.walk = Vector2(0.16, 0.5)
 	await secs(0.2)
 	roll("race_wide")
-	for i in 296:
+	for i in 180:
 		face(spotter, middle.to_global(Vector3(0, 1.2, 1.45)))
 		face(lookout, right.to_global(Vector3(0, 1.1, 2.5)))
-		face(runner, right.to_global(Vector3(-0.7, 2.5, -0.3)) if i >= 180 else left.to_global(Vector3(0, 1.1, 1.45)))
+		face(runner, left.to_global(Vector3(0, 1.1, 1.45)))
 		match i:
 			10:
 				lookout.walk = Vector2.ZERO
@@ -71,31 +71,10 @@ func action() -> void:
 				trimmed[right] = false
 				right.trims.fill(deg_to_rad(34.0))
 				course(right, bow - side * 0.15)
-			180:
-				runner.walk = Vector2(-0.05, -0.2)
-			186:
-				runner.keys = {KEY_F: true}
-			193:
-				roll("race_aboard")
-				ride(right, Vector3(-0.55, 1.55, 3.57), Vector3(-3.4, 1.7, 1.1), 88.0, 0.9, 22.0)
-			200:
-				runner.walk = Vector2.ZERO
-			217:
-				spotter.walk = Vector2.ZERO
-			221:
-				runner.keys[KEY_CTRL] = true
-				runner.walk = Vector2(0.72, 0.15)
-			242:
-				runner.walk = Vector2.ZERO
-				runner.keys.erase(KEY_CTRL)
-		if i < 193:
-			var pass_by := smoothstep(55.0, 117.0, i)
-			var from := middle.global_position - side * (6.2 - 0.028 * i) - bow * (6.9 + 0.007 * i)
-			from.y = Sea.height(from.x, from.z) + 1.5 - pass_by * 0.77
-			var target := middle.global_position + side * (0.6 - 1.7 * pass_by) + Vector3.UP * 2.1
-			target.y = lerpf(target.y, right.global_position.y + 3.0, 0.42)
-			look_from(from, target, 60.5 + pass_by * 10.0)
-		else:
-			_look = (middle.global_position - right.global_position).rotated(Vector3.UP, -right.global_rotation.y)
-			_look.y += 1.85 + 0.18 * smoothstep(218.0, 258.0, i)
+		var pass_by := smoothstep(55.0, 117.0, i)
+		var from := middle.global_position - side * (6.2 - 0.028 * i) - bow * (6.9 + 0.007 * i)
+		from.y = Sea.height(from.x, from.z) + 1.5 - pass_by * 0.77
+		var target := middle.global_position + side * (0.6 - 1.7 * pass_by) + Vector3.UP * 2.1
+		target.y = lerpf(target.y, right.global_position.y + 3.0, 0.42)
+		look_from(from, target, 60.5 + pass_by * 10.0)
 		await get_tree().physics_frame

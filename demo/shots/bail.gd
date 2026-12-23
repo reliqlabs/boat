@@ -16,7 +16,7 @@ func action() -> void:
 	var watch := crew(b, Vector2(-0.46, -0.34))
 	watch.stocky = true
 	watch.keys = {KEY_CTRL: true, KEY_F: true}
-	me.to_boat(b, Player.ABOARD, Vector3(-0.52, b.deck.floor_y, 1.79))
+	me.to_boat(b, Player.ABOARD, Vector3(-0.49, b.deck.floor_y, 1.64))
 	me.slide_vel = Vector2.ZERO
 	me.paused = false
 	press(KEY_CTRL, false)
@@ -26,11 +26,12 @@ func action() -> void:
 	# Frame, yaw, pitch. Follow each bucketful, then look up at the breaker.
 	var moves: Array[Vector3] = [
 		Vector3(-8, 0.95, 0.04), Vector3(5, 0.98, -0.3),
-		Vector3(12, 0.92, -0.32), Vector3(23, 0.1, -0.18),
-		Vector3(28, 0.06, -0.05), Vector3(35, 0.27, -0.6),
+		Vector3(12, 0.92, -0.32), Vector3(22, 0.23, -0.04),
+		Vector3(28, 0.1, 0.05), Vector3(35, 0.27, -0.6),
 		Vector3(44, 1.06, 0.36), Vector3(55, 1.2, -0.5),
-		Vector3(59, 1.09, -0.59), Vector3(74, 0.29, 0.36),
-		Vector3(92, 0.03, 0.26), Vector3(110, -0.04, 0.21)
+		Vector3(59, 1.09, -0.59), Vector3(73, 0.54, 0.32),
+		Vector3(80, 0.48, 0.38), Vector3(94, 0.08, 0.26),
+		Vector3(110, -0.04, 0.21)
 	]
 	var n := 0
 	for i in range(-8, 110):

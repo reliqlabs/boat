@@ -10,13 +10,12 @@ EDITS = [
     ("cast_off", 0, 0),
     ("wind", 100, 0),
     ("race_wide", 200, 24),
-    ("race_aboard", 350, 0),
-    ("boom", 450, 0),  # knocks him overboard on the beat at 500
-    ("fishing", 600, 0),
-    ("fish_landed", 750, 0),
-    ("waves_deck", 800, 0),
-    ("storm", 920, 0),  # lightning strikes on the beat at 950
-    ("bail", 1050, 0),
+    ("boom", 350, 0),  # knocks him overboard on the beat at 400
+    ("troll", 500, 0),  # and he goes in after the fish on the beat at 650
+    ("rollers", 700, 0),
+    ("bail", 850, 0),
+    ("strike_island", 950, 0),  # lightning strikes a tree on the first frame's beat
+    ("storm", 1050, 5),  # and a boat on the beat at 1075
     ("capsize", 1150, 40),
     ("under", 1350, 0),
     ("night", 1450, 0),
@@ -25,8 +24,7 @@ EDITS = [
     ("burn_close", 1900, 0),
     ("douse", 2000, 0),
     ("pier", 2150, 0),
-    ("burn_wide", 2300, 0),
-    ("sunset", 2400, 0),
+    ("finale", 2300, 0),  # the whale lands on the beat at 2450
     ("title", 2550, 0),
 ]
 FRAMES = 2700
