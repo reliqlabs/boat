@@ -30,6 +30,7 @@ func _ready() -> void:
 	await a_crash_pitches_a_crowded_pram()
 	await fire_climbs_into_the_sails()
 	await water_puts_fire_out()
+	await a_whale_lands_on_it()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -297,3 +298,19 @@ func water_puts_fire_out() -> void:
 	check(boat.fire < 0.5, "heavy rain holds a fire down, %.2f" % boat.fire)
 	check(boat.bilge > 1.0, "and has to be bailed, %.1f kg" % boat.bilge)
 	Sea.storm_override = 0.0
+
+
+func a_whale_lands_on_it() -> void:
+	for kind: int in [Fleet.PRAM, Fleet.DINGHY, Fleet.KETCH, Fleet.SCHOONER]:
+		launch(Vector3.ZERO, kind)
+		await run(1.0)
+		var whale := Whale.new()
+		add_child(whale)
+		whale.breach(whale.ambush(boat, PI / 2.0), PI / 2.0)
+		var worst := [0.0, 0.0]
+		await run(Whale.BOIL + Whale.GONE, func() -> bool:
+			worst[0] = maxf(worst[0], rad_to_deg(boat.global_basis.y.angle_to(Vector3.UP)))
+			worst[1] = maxf(worst[1], boat.linear_velocity.length())
+			return false)
+		check(worst[0] > 80.0 and worst[1] < 15.0, "a whale rolls the %s over: %.0f degrees, %.1f m/s" % [boat.spec.name, worst[0], worst[1]])
+		whale.free()

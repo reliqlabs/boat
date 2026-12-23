@@ -47,7 +47,8 @@ func _ready() -> void:
 		places.append(offsets)
 	for i in JELLIES:
 		jellies.append(build_jelly(i))
-	build_whale()
+	add_child(whale)
+	fluke = Whale.build(whale)
 
 
 # Nose along -Z.
@@ -75,26 +76,6 @@ func build_jelly(i: int) -> Node3D:
 	paint.emission_enabled = true
 	paint.emission = color * 0.8
 	return node
-
-
-func build_whale() -> void:
-	add_child(whale)
-	var hide := Color(0.13, 0.19, 0.24)
-	var b := Blocks.new(40)
-	b.lay(Vector3(2.0, 1.9, 3.2), Vector3(0, 0, -2.6), hide)
-	b.lay(Vector3(2.2, 2.1, 2.8), Vector3(0, 0.05, 0), hide)
-	b.lay(Vector3(1.6, 1.5, 2.4), Vector3(0, 0.1, 2.3), hide)
-	b.lay(Vector3(0.9, 0.9, 2.2), Vector3(0, 0.15, 4.3), hide)
-	b.lay(Vector3(1.8, 0.5, 4.6), Vector3(0, -0.95, -1.8), Color(0.46, 0.52, 0.54))
-	b.lay(Vector3(0.3, 0.6, 0.9), Vector3(0, 1.2, 2.2), hide)
-	for side in [-1.0, 1.0]:
-		b.lay(Vector3(1.9, 0.2, 0.8), Vector3(side * 1.7, -0.6, -1.3), hide, Basis(Vector3.BACK, side * -0.35))
-		b.lay(Vector3(0.08, 0.16, 0.16), Vector3(side * 1.02, 0.0, -3.4), Color(0.9, 0.9, 0.85))
-	b.build(whale)
-	var tail := Blocks.new(41)
-	for side in [-1.0, 1.0]:
-		tail.lay(Vector3(1.7, 0.16, 0.9), Vector3(side * 0.8, 0, 0.5), hide, Basis(Vector3.UP, side * -0.35))
-	fluke = tail.build(whale, Vector3(0, 0.15, 5.3))
 
 
 func _process(delta: float) -> void:
