@@ -1,10 +1,12 @@
 class_name Figure extends Node3D
 
-# Each sailor has a blank slab of a head and far too much limb or torso.
+# Each sailor has a blank slab of a head and far too much leg, or far too much of everything but leg.
 
 const TALL := 1.95  # m, to the top of the head
+const SHORT := 1.25  # and of a stocky one, who is nearly as wide
 const BOOT := 0.09
 const HEAD := 0.42  # a slab: tall, narrow and flat
+const STEP := 1.2  # leg lengths a stocky sailor covers per half stride
 const NOD := 0.24  # rad the head leans the way it looks; with no face, that is what shows it
 const FACE := [Color(0.90, 0.80, 0.70), Color(0.76, 0.62, 0.52), Color(0.52, 0.40, 0.33), Color(0.84, 0.71, 0.60)]
 const LINEN := Color("fff2d5")
@@ -13,6 +15,8 @@ const BRASS := Color("ffbf43")
 const STRIPES := [Color("182545"), Color("ac2333"), Color("104e55"), Color("241e29")]
 
 var stocky: bool
+var tall := TALL
+var girth := 0.0  # m of extra depth
 var doll: Ragdoll
 var belly: MeshInstance3D
 var leg: float
@@ -48,13 +52,16 @@ func _init(peer: int, is_stocky := false) -> void:
 	clock = rng.randf() * 100.0
 	var coat := Color.from_hsv(fmod(peer * 0.618034, 1.0), 0.55, 0.78)
 	var dark := Color(0.17, 0.18, 0.22)
-	var wide := rng.randf_range(0.40, 0.47) if stocky else rng.randf_range(0.24, 0.38)
-	var slab := Vector3(0.46, 0.24, 0.13) if stocky else Vector3(0.23, HEAD, 0.11)
-	var body := TALL - slab.y - 0.06 - BOOT
 	if stocky:
-		leg = rng.randf_range(0.20, 0.28)
+		tall = SHORT
+		girth = 0.24
+	var wide := rng.randf_range(0.84, 0.96) if stocky else rng.randf_range(0.24, 0.38)
+	var slab := Vector3(0.66, 0.20, 0.17) if stocky else Vector3(0.23, HEAD, 0.11)
+	var body := tall - slab.y - 0.06 - BOOT
+	if stocky:
+		leg = rng.randf_range(0.16, 0.20)
 		chest = (body - leg) / 2.0
-		arm = rng.randf_range(0.48, 0.55)
+		arm = rng.randf_range(0.62, 0.68)
 	else:
 		chest = rng.randf_range(0.24, 0.36)
 		leg = body - chest
@@ -97,12 +104,12 @@ func _init(peer: int, is_stocky := false) -> void:
 # Limbs are plain, one colour each; on something this long and thin a pattern is only noise.
 func sleeves(peer: int, wide: float, skin: Color, cloth: Color) -> void:
 	for side in [-1.0, 1.0]:
-		var shoulder := joint(torso, Vector3(side * (wide / 2.0 + (0.06 if stocky else 0.03)), chest * 0.92, 0))
-		bone(shoulder, arm / 2.0, 0.14 if stocky else 0.075, cloth, peer + 3)
+		var shoulder := joint(torso, Vector3(side * (wide / 2.0 + (0.07 if stocky else 0.03)), chest * 0.92, 0))
+		bone(shoulder, arm / 2.0, 0.19 if stocky else 0.075, cloth, peer + 3)
 		var elbow := joint(shoulder, Vector3.DOWN * arm / 2.0)
-		bone(elbow, arm / 2.0, 0.13 if stocky else 0.065, cloth, peer + 4)
+		bone(elbow, arm / 2.0, 0.17 if stocky else 0.065, cloth, peer + 4)
 		var b := Blocks.new(peer + 5)
-		b.lay(Vector3(0.17, 0.17, 0.15) if stocky else Vector3(0.10, 0.15, 0.09), Vector3.DOWN * (arm / 2.0 + 0.04), skin)
+		b.lay(Vector3(0.21, 0.17, 0.19) if stocky else Vector3(0.10, 0.15, 0.09), Vector3.DOWN * (arm / 2.0 + 0.04), skin)
 		b.build(elbow)
 		shoulders.append(shoulder)
 		elbows.append(elbow)
@@ -111,12 +118,12 @@ func sleeves(peer: int, wide: float, skin: Color, cloth: Color) -> void:
 func breeches(peer: int, wide: float, cloth: Color) -> void:
 	for side in [-1.0, 1.0]:
 		var thigh := joint(hips, Vector3(side * wide * 0.28, 0, 0))
-		bone(thigh, leg / 2.0, 0.16 if stocky else 0.10, cloth, peer + 6)
+		bone(thigh, leg / 2.0, 0.24 if stocky else 0.10, cloth, peer + 6)
 		var knee := joint(thigh, Vector3.DOWN * leg / 2.0)
-		bone(knee, leg / 2.0, 0.15 if stocky else 0.085, cloth, peer + 7)
+		bone(knee, leg / 2.0, 0.22 if stocky else 0.085, cloth, peer + 7)
 		var ankle := joint(knee, Vector3.DOWN * leg / 2.0)
 		var b := Blocks.new(peer + 8)
-		var shoe := Vector3(0.21, BOOT, 0.40) if stocky else Vector3(0.12, BOOT, 0.30)
+		var shoe := Vector3(0.28, BOOT, 0.42) if stocky else Vector3(0.12, BOOT, 0.30)
 		b.lay(shoe, Vector3(0, -BOOT / 2.0, -0.07), LEATHER.darkened(0.4), Basis(Vector3.UP, side * -0.15))
 		b.build(ankle)
 		thighs.append(thigh)
@@ -140,13 +147,13 @@ func bone(parent: Node3D, long: float, thick: float, color: Color, from_seed: in
 func stripes(b: Blocks, wide: float, stripe: Color) -> void:
 	for i in 2:
 		var w := wide * (0.9 if i == 0 else 1.0)
-		var d := (0.19 if i == 0 else 0.21) + (0.12 if stocky else 0.0)
+		var d := (0.19 if i == 0 else 0.21) + girth
 		b.lay(Vector3(w, chest * 0.55, d), Vector3(0, chest * (0.25 + i * 0.5), 0), LINEN, Basis.IDENTITY, 0.2)
 		b.lay(Vector3(w + 0.012, chest * 0.23, d + 0.012), Vector3(0, chest * (0.34 + i * 0.5), 0), stripe, Basis.IDENTITY, 0.1)
 
 
 func dress(b: Blocks, wide: float, coat: Color, vest: bool, sash: Color) -> void:
-	var z := 0.173 if stocky else 0.113
+	var z := 0.113 + girth / 2.0
 	if vest:
 		b.lay(Vector3(wide, chest, 0.04), Vector3(0, chest * 0.5, z), coat)
 		for side in [-1.0, 1.0]:
@@ -164,9 +171,9 @@ func dress(b: Blocks, wide: float, coat: Color, vest: bool, sash: Color) -> void
 
 func tie(b: Blocks, wide: float, sash: Color, left: bool) -> void:
 	var y := chest - 0.10 if stocky else 0.0
-	var z := 0.22 if stocky else 0.16
-	var length := 0.65 if stocky else 0.31
-	b.lay(Vector3(wide + 0.02, 0.20 if stocky else 0.13, z * 2 - 0.025), Vector3(0, y + 0.035, 0), sash, Basis(Vector3.BACK, 0.12), 0.4)
+	var z := 0.16 + girth / 2.0
+	var length := 0.40 if stocky else 0.31
+	b.lay(Vector3(wide + 0.02, 0.17 if stocky else 0.13, z * 2 - 0.025), Vector3(0, y + 0.035, 0), sash, Basis(Vector3.BACK, 0.12), 0.4)
 	b.lay(Vector3(wide + 0.035, 0.044, z * 2 - 0.01), Vector3(0, y, 0), LEATHER, Basis.IDENTITY, 0.25)
 	b.lay(Vector3(0.085, 0.07, 0.03), Vector3(0, y, -z), BRASS, Basis.IDENTITY, 0.25)
 	b.lay(Vector3(0.045, 0.032, 0.02), Vector3(0, y, -z - 0.015), LEATHER, Basis.IDENTITY, 0.25)
@@ -202,9 +209,9 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 		v = Vector3.ZERO
 	var speed := Vector2(v.x, v.z).length()
 	pace = lerpf(pace, speed, 1.0 - exp(-10.0 * delta))
-	stride += delta * (speed * PI / (leg * 0.8) if stocky else pace * 3.3)
+	stride += delta * (speed * PI / (leg * STEP) if stocky else pace * 3.3)
 	var go := clampf(pace / Player.WALK, 0.0, 1.0)
-	var scared: bool = p.state == Player.CLIMB or absf(v.y) > 1.2 or Sea.covers(p.global_position + Vector3.UP * 0.9)
+	var scared: bool = p.state == Player.CLIMB or absf(v.y) > 1.2 or Sea.covers(p.global_position + Vector3.UP * tall * 0.46)
 	panic = move_toward(panic, float(scared), 6.0 * delta)
 
 	var station := p.boat.station_of(p.peer) if p.state == Player.ABOARD else ""
@@ -252,15 +259,14 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 		elbows[i].rotation.x = lower
 	var held := Items.instance.held_by(p.peer)
 	if held:
-		var up := p.eye_height() - 0.6
-		var grip := Vector3(0.3, up + (Items.CORD if held.kind == Items.LANTERN else 0.0), -0.6)
+		var grip := p.grip() + Vector3.UP * (0.05 + (Items.CORD if held.kind == Items.LANTERN else 0.0))
 		if stocky:
 			var free_arm := torso.basis * shoulders[0].basis
-			bow(Vector3(0, grip.y + 0.35, -0.43))
+			bow(Vector3(0, grip.y + 0.35, -0.28))
 			shoulders[0].basis = torso.basis.transposed() * free_arm
 		reach(1, grip)
 		if p.tension > 0.0 or (held.kind < Items.ROD and held.kg > 5.0):
-			reach(0, Vector3(-0.05, up, -0.55))
+			reach(0, Vector3(-0.05, grip.y, -0.55))
 	elif station != "":
 		work(p, station, delta)
 	if p.pointing:
@@ -282,7 +288,7 @@ func animate(p: Player, at: Vector3, delta: float) -> void:
 # Short legs plant a boot for half a beat. Move it back as fast as the sailor goes forward.
 func step(i: int, beat: float, splay: float) -> void:
 	var moving := minf(pace * 4.0, 1.0)
-	var forward := asin(sin(beat)) * leg * 0.8 / PI * moving
+	var forward := asin(sin(beat)) * leg * STEP / PI * moving
 	var down := hips.position.y - BOOT - maxf(cos(beat), 0.0) * leg * 0.18 * moving
 	var fold := acos(minf(Vector2(forward, down).length() / leg, 1.0))
 	thighs[i].rotation = Vector3(fold + atan2(forward, down), 0, splay)
@@ -310,7 +316,7 @@ func work(p: Player, station: String, delta: float) -> void:
 		var bar := Transform3D(Basis(Vector3.UP, b.rudder), Vector3(0, b.deck.gunwale_y + 0.12, 1.95 * b.size))
 		if stocky:
 			var spread := shoulders[1].position.x + 0.06 * b.size
-			var lift := sqrt(arm * arm - spread * spread)
+			var lift := sqrt(maxf(arm * arm - spread * spread, 0.04))
 			bow(here * (bar * Vector3(0, 0, -0.66 * b.size)) + Vector3.UP * lift)
 		for i in 2:
 			reach(i, here * (bar * Vector3(0, 0, (-0.72 + 0.12 * i) * b.size)))

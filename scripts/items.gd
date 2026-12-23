@@ -250,7 +250,7 @@ func _physics_process(dt: float) -> void:
 
 
 func hand(p: Player) -> Transform3D:
-	return p.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.3, p.eye_height() - 0.65, -0.6))
+	return p.global_transform * Transform3D(Basis.IDENTITY, p.grip())
 
 
 # A rod in the hand, pulled down by what is on the line.

@@ -22,7 +22,7 @@ func _init(f: Figure, at: Vector3, velocity: Vector3) -> void:
 	prev.resize(COUNT)
 	spine = f.global_basis
 	trunk = f.chest * (2.0 if f.stocky else 1.0)
-	skull = Figure.TALL - Figure.BOOT - f.leg - trunk
+	skull = f.tall - Figure.BOOT - f.leg - trunk
 	points[HIP] = at
 	points[NECK] = at + spine.y * trunk
 	points[HEAD] = points[NECK] + spine.y * skull
@@ -85,6 +85,9 @@ func step(f: Figure) -> void:
 		prev[j] = p
 	var up := link(NECK, points[HIP], trunk, 0.19)
 	spine = (Basis(Quaternion(spine.y, up)) * spine).orthonormalized()
+	# Someone this wide does not stay on his side.
+	if f.stocky and points[HIP].y - floor_at(points[HIP]) < 0.7:
+		spine = spine.rotated(up, 0.2 * spine.x.y * (1.0 if spine.z.y >= 0.0 else -1.0))
 	link(HEAD, points[NECK], skull, 0.13, up, 0.45)
 	for i in 2:
 		var k := i * SIDE
@@ -144,7 +147,7 @@ func pose(f: Figure, weight: float) -> void:
 		var hip := points[HIP] + spine * f.thighs[i].position
 		bend(f.thighs[i], f.knees[i], hip, k + KNEE, weight)
 		f.ankles[i].basis = f.ankles[i].basis.slerp(f.knees[i].global_basis.transposed() * f.global_basis, weight)
-	f.sink = lerpf(f.sink, Figure.TALL - (points[HEAD].y - f.global_position.y), weight)
+	f.sink = lerpf(f.sink, f.tall - (points[HEAD].y - f.global_position.y), weight)
 
 
 func bend(upper: Node3D, lower: Node3D, root: Vector3, j: int, weight: float) -> void:

@@ -488,8 +488,8 @@ func gather_loads() -> Array:
 		if not p.is_on_boat() or p.boat_id != id or p.is_airborne():
 			continue
 		var low := p.crouch or p.state == Player.CLIMB or station_of(p.peer) != ""
-		var crouched := 0.65 if p.stocky else 0.45
-		crew_points[p.peer] = crew_point(p.pos, crouched if low else 0.9)
+		var high := 0.55 if p.stocky else 0.9
+		crew_points[p.peer] = crew_point(p.pos, 0.45 if low else high)
 		loads.append([crew_points[p.peer], Player.MASS])
 	if Items.instance:
 		for it: Dictionary in Items.instance.all.values():
@@ -599,7 +599,7 @@ func knock_crew(i: int, from: float) -> void:
 	for p: Player in Player.all.values():
 		if not crew(p.peer) or station_of(p.peer) != "" or Sea.time - knocked_at.get(p.peer, -INF) < 1.5:
 			continue
-		if p.crouch and (not p.stocky or spec.sails[i].low - deck.floor_y >= 1.4):
+		if p.crouch or (p.stocky and spec.sails[i].low - deck.floor_y >= Figure.SHORT):
 			continue
 		var rel := Vector2(p.pos.x, p.pos.z - mast_z)
 		var ang := atan2(rel.x, rel.y)

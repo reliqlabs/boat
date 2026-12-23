@@ -20,7 +20,7 @@ func _ready() -> void:
 	test_day()
 	test_no_free_jump_from_a_post()
 	test_click_and_ahoy()
-	test_long_body()
+	test_wide_body()
 	test_the_dock_burns()
 	test_throws_land_where_the_arc_says()
 	test_fish_can_be_caught()
@@ -291,7 +291,7 @@ func test_click_and_ahoy() -> void:
 		node.free()
 
 
-func test_long_body() -> void:
+func test_wide_body() -> void:
 	var world := World.new()
 	add_child(world)
 	world.generate(42)
@@ -320,8 +320,8 @@ func test_long_body() -> void:
 		for i in 15:
 			player.tick_aboard(1.0 / 60.0)
 		walked.append(0.5 - player.pos.z)
-		player.crouch = true
 		height.append(boat.gather_loads()[0][0].y - player.feet().y)
+		player.crouch = true
 		boat.req_station("halyard:0")
 		boat.req_station("sheet:0")
 		boat.station_axis_in("sheet:0", 1.0)
@@ -337,9 +337,9 @@ func test_long_body() -> void:
 	Input.parse_input_event(step)
 	Input.flush_buffered_events()
 	check(walked[1] > 0.0 and is_equal_approx(walked[1], walked[0] * 2.0 / 3.0), "short legs walk less far: %s m" % [walked])
-	check(sheet[0] > 0.0 and is_equal_approx(sheet[1], sheet[0] * 1.7), "the long body sheets in faster: %s rad" % [sheet])
-	check(hoisted[0] < 180 and absi(hoisted[0] - roundi(hoisted[1] * 1.7)) <= 2, "the long body hoists faster: %s ticks" % [hoisted])
-	check(is_equal_approx(height[1] - height[0], 0.2), "the long body crouches higher: %s m" % [height])
+	check(sheet[0] > 0.0 and is_equal_approx(sheet[1], sheet[0] * 1.7), "the wide body sheets in faster: %s rad" % [sheet])
+	check(hoisted[0] < 180 and absi(hoisted[0] - roundi(hoisted[1] * 1.7)) <= 2, "the wide body hoists faster: %s ticks" % [hoisted])
+	check(is_equal_approx(height[0] - height[1], 0.35), "the wide body carries its weight lower: %s m" % [height])
 	for node in get_children():
 		node.free()
 

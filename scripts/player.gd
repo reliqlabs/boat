@@ -180,9 +180,14 @@ func feet() -> Vector3:
 
 
 func eye_height() -> float:
-	if crouch:
-		return 1.3 if stocky else 0.9
-	return 1.6
+	if stocky:
+		return 0.7 if crouch else 1.02
+	return 0.9 if crouch else 1.6
+
+
+# The hand that holds things, from the feet.
+func grip() -> Vector3:
+	return Vector3(0.3, eye_height() - (0.45 if stocky else 0.65), -0.6)
 
 
 # Where the player looks from and to. Taken from the simulated state, because the camera only moves once per
@@ -237,7 +242,7 @@ func _process(delta: float) -> void:
 			arc.trace(Items.instance.flight(self, held.kg), camera.global_position)
 		return
 	body.visible = state != DEAD
-	label.position.y = Figure.TALL - body.sink + 0.3
+	label.position.y = body.tall - body.sink + 0.3
 	label.text = display_name
 
 
@@ -498,7 +503,7 @@ func lose_grip(velocity: Vector3) -> void:
 	var items := Items.instance
 	var id := items.held_id(self)
 	if id:
-		var hand := feet() + Vector3(0.3, eye_height() - 0.65, -0.6).rotated(Vector3.UP, heading())
+		var hand := feet() + grip().rotated(Vector3.UP, heading())
 		items.move(id, 0, -1, hand, velocity.limit_length(40.0))
 
 
@@ -619,7 +624,7 @@ func throws_water() -> bool:
 
 @rpc("authority", "call_local", "unreliable")
 func pour(dir: Vector3) -> void:
-	Wash.pour(feet() + Vector3.UP * (eye_height() - 0.5) + dir * 0.5, dir)
+	Wash.pour(feet() + Vector3.UP * (grip().y + 0.15) + dir * 0.5, dir)
 
 
 func tick_aboard(dt: float) -> void:
@@ -752,7 +757,9 @@ func tick_world(dt: float) -> void:
 		rebound(impact)
 	# The slack keeps a sinking player in the water while a wave drops away.
 	var slack := 0.3 if in_water else 0.0
-	in_water = ground < water - WADE_DEPTH and pos.y <= water - FLOAT_DEPTH + slack
+	# A stocky sailor's feet are that much nearer the surface.
+	var up := Figure.TALL - Figure.SHORT - 0.2 if stocky else 0.0
+	in_water = ground < water - WADE_DEPTH + up and pos.y <= water - FLOAT_DEPTH + up + slack
 	if not in_water:
 		sink_t = 0.0
 		if not limp:
@@ -770,7 +777,7 @@ func tick_world(dt: float) -> void:
 	slide_vel *= exp(-2.5 * dt)
 	jumped = false
 	sink_t += dt
-	pos.y = maxf(ground, water - FLOAT_DEPTH - SINK_SPEED * sink_t)
+	pos.y = maxf(ground, water - FLOAT_DEPTH + up - SINK_SPEED * sink_t)
 	vy = 0.0
 	if sink_t > DROWN_TIME:
 		state = DEAD
