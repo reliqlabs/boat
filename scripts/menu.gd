@@ -27,7 +27,7 @@ func _ready() -> void:
 	add_button(box, "quit", get_tree().quit)
 
 	var hint := Label.new()
-	hint.text = "friends join through steam." if Net.steam else "no steam. lan only."
+	hint.text = "friends join through steam, or by address." if Net.steam else "no steam. join by address."
 	for label: Label in [hint, error_label]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

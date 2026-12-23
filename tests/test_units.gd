@@ -31,6 +31,7 @@ func _ready() -> void:
 	test_momentum()
 	test_tumble()
 	test_rigging()
+	test_two_ways_in()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -764,3 +765,57 @@ func test_rigging() -> void:
 		ropes.draw(boat.angles)
 		check(ropes.used > 0 and ropes.used <= ropes.multimesh.instance_count, "every rope of a slack boat fits: %d" % ropes.used)
 		boat.free()
+
+
+# Two direct servers stand in for Steam and the direct way in.
+func test_two_ways_in() -> void:
+	var both := MultiPeer.new()
+	var host := SceneMultiplayer.new()
+	var lines: Array[MultiplayerPeer] = [both]
+	var crew: Array[SceneMultiplayer] = [host]
+	for i in 2:
+		var way := ENetMultiplayerPeer.new()
+		check(way.create_server(Net.PORT + 1 + i) == OK, "way in %d opens" % i)
+		both.add(way)
+	host.multiplayer_peer = both
+	for i in 2:
+		var line := ENetMultiplayerPeer.new()
+		line.create_client("127.0.0.1", Net.PORT + 1 + i)
+		var guest := SceneMultiplayer.new()
+		guest.multiplayer_peer = line
+		lines.append(line)
+		crew.append(guest)
+	var heard: Array[Array] = [[], [], []]
+	for i in 3:
+		crew[i].root_path = ^"/root"
+		crew[i].peer_packet.connect(func(from: int, bytes: PackedByteArray) -> void:
+			heard[i].append([from, bytes.get_string_from_utf8()]))
+	poll_until(crew, func() -> bool: return crew.all(func(api: SceneMultiplayer) -> bool: return api.get_peers().size() == 2))
+	var a := crew[1].get_unique_id()
+	var b := crew[2].get_unique_id()
+	check(Array(host.get_peers()).has(a) and Array(host.get_peers()).has(b), "the host sees guests from both ways in")
+	check(Array(crew[1].get_peers()).has(b) and Array(crew[2].get_peers()).has(a), "guests from different ways see each other")
+	host.send_bytes("all".to_utf8_buffer())
+	host.send_bytes("only b".to_utf8_buffer(), b)
+	crew[1].send_bytes("a to b".to_utf8_buffer(), b)
+	crew[2].send_bytes("b to host".to_utf8_buffer(), 1)
+	poll_until(crew, func() -> bool: return heard[0].size() + heard[1].size() + heard[2].size() >= 5)
+	check(heard[0] == [[b, "b to host"]], "the host hears a guest under its own id, got %s" % [heard[0]])
+	check(heard[1] == [[1, "all"]], "the first guest hears only what is meant for it, got %s" % [heard[1]])
+	check(heard[2].size() == 3 and heard[2].has([1, "all"]) and heard[2].has([1, "only b"]) and heard[2].has([a, "a to b"]),
+		"the second guest hears the host and the other guest, got %s" % [heard[2]])
+	lines[2].close()
+	poll_until(crew.slice(0, 2), func() -> bool: return host.get_peers().size() == 1 and crew[1].get_peers().size() == 1)
+	check(Array(host.get_peers()) == [a] and Array(crew[1].get_peers()) == [1], "everyone hears of a guest who left")
+	host.multiplayer_peer.refuse_new_connections = true
+	check(both.ways.all(func(way: MultiplayerPeer) -> bool: return way.refuse_new_connections), "a full boat closes both ways in")
+	for line in lines:
+		line.close()
+
+
+func poll_until(crew: Array[SceneMultiplayer], done: Callable) -> void:
+	var stop := Time.get_ticks_msec() + 3000
+	while Time.get_ticks_msec() < stop and not done.call():
+		for api in crew:
+			api.poll()
+		OS.delay_msec(2)

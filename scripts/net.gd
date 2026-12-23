@@ -12,10 +12,12 @@ var steam: Object = null  # set only when Steam is running and init succeeded
 var lobby_id := 0
 var pending := {}  # {mode: "host" | "join", transport: "enet" | "steam", address: String}
 var last_error := ""
+var direct: ENetMultiplayerPeer  # the host's way in for guests without Steam
 
 
 func _ready() -> void:
-	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_connected.connect(_on_crew_changed.unbind(1))
+	multiplayer.peer_disconnected.connect(_on_crew_changed.unbind(1))
 	if DisplayServer.get_name() != "headless" and Engine.has_singleton("Steam"):
 		start_steam()
 	var args := OS.get_cmdline_user_args()
@@ -28,10 +30,18 @@ func _ready() -> void:
 
 # ENet answers a ping spike by dropping unreliable packets for seconds, and loading the world is such a
 # spike. Without this, the host can miss a new player's first moves.
-func _on_peer_connected(id: int) -> void:
-	var peer := multiplayer.multiplayer_peer
-	if peer is ENetMultiplayerPeer and multiplayer.is_server():
-		peer.get_peer(id).throttle_configure(5000, 32, 0)
+func _on_direct_join(id: int) -> void:
+	direct.get_peer(id).throttle_configure(5000, 32, 0)
+
+
+# Steam and direct guests share the same seats.
+func _on_crew_changed() -> void:
+	if not multiplayer.is_server():
+		return
+	var full := multiplayer.get_peers().size() >= MAX_PLAYERS - 1
+	multiplayer.multiplayer_peer.refuse_new_connections = full
+	if lobby_id != 0:
+		steam.setLobbyJoinable(lobby_id, not full)
 
 
 func start_steam() -> void:
@@ -96,19 +106,30 @@ func enter(how: Dictionary) -> void:
 # Called by Game once its children exist. Returns false if it could not start.
 func open() -> bool:
 	var hosting: bool = pending.mode == "host"
-	var peer: MultiplayerPeer
+	var steam_peer: MultiplayerPeer = ClassDB.instantiate("SteamMultiplayerPeer") if pending.transport == "steam" else null
+	var enet := ENetMultiplayerPeer.new()
+	var peer: MultiplayerPeer = steam_peer if steam_peer else enet
 	var err: int
-	if pending.transport == "steam":
-		peer = ClassDB.instantiate("SteamMultiplayerPeer")
-		err = peer.call("create_host", 0) if hosting else peer.call("create_client", steam.getLobbyOwner(lobby_id), 0)
+	if hosting:
+		err = enet.create_server(PORT, MAX_PLAYERS - 1)
+		enet.peer_connected.connect(_on_direct_join)
+		if steam_peer:
+			# If the port is taken, friends can still come in through Steam.
+			if err == OK:
+				var both := MultiPeer.new()
+				both.add(steam_peer)
+				both.add(enet)
+				peer = both
+			err = steam_peer.call("create_host", 0)
+	elif steam_peer:
+		err = steam_peer.call("create_client", steam.getLobbyOwner(lobby_id), 0)
 	else:
-		var enet := ENetMultiplayerPeer.new()
-		peer = enet
-		err = enet.create_server(PORT, MAX_PLAYERS - 1) if hosting else enet.create_client(pending.address, PORT)
+		err = enet.create_client(pending.address, PORT)
 	if err != OK:
 		last_error = "can't %s. %s." % [pending.mode, error_string(err).to_lower()]
 		leave.call_deferred()
 		return false
+	direct = enet
 	multiplayer.multiplayer_peer = peer
 	return true
 
