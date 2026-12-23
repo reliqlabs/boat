@@ -807,6 +807,32 @@ func test_two_ways_in() -> void:
 	lines[2].close()
 	poll_until(crew.slice(0, 2), func() -> bool: return host.get_peers().size() == 1 and crew[1].get_peers().size() == 1)
 	check(Array(host.get_peers()) == [a] and Array(crew[1].get_peers()) == [1], "everyone hears of a guest who left")
+
+	# A stranger who comes in the other way under the first guest's id.
+	var stranger := ENetConnection.new()
+	stranger.create_host(1)
+	var posing := stranger.connect_to_host("127.0.0.1", Net.PORT + 2, 3, a)
+	var events := []
+	poll_until(crew.slice(0, 2), func() -> bool:
+		var event: int = stranger.service()[0]
+		if event == ENetConnection.EVENT_CONNECT:
+			posing.send(1, PackedByteArray([3]) + "fake".to_utf8_buffer(), ENetPacketPeer.FLAG_RELIABLE)
+		if event != ENetConnection.EVENT_NONE:
+			events.append(event)
+		return event == ENetConnection.EVENT_DISCONNECT)
+	host.send_bytes("still you".to_utf8_buffer(), a)
+	poll_until(crew.slice(0, 2), func() -> bool: return heard[1].size() > 1)
+	check(events == [ENetConnection.EVENT_CONNECT, ENetConnection.EVENT_DISCONNECT], "a stranger under a taken id is sent away, got %s" % [events])
+	check(heard[0].size() == 1 and heard[1].back() == [1, "still you"] and Array(host.get_peers()) == [a], "the real guest keeps their place")
+
+	both.full = true
+	var late := ENetMultiplayerPeer.new()
+	late.create_client("127.0.0.1", Net.PORT + 2)
+	poll_until(crew.slice(0, 2), func() -> bool:
+		if late.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED:
+			late.poll()
+		return late.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED)
+	check(late.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED and Array(host.get_peers()) == [a], "a full boat sends the next guest away")
 	host.multiplayer_peer.refuse_new_connections = true
 	check(both.ways.all(func(way: MultiplayerPeer) -> bool: return way.refuse_new_connections), "a full boat closes both ways in")
 	for line in lines:

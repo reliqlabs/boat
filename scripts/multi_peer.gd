@@ -8,55 +8,59 @@ var target := 0
 var channel := 0
 var mode := TRANSFER_MODE_RELIABLE
 var full := false
+var inbox: Array[Array] = []  # [sender, channel, mode, bytes]
 
 
 func add(way: MultiplayerPeer) -> void:
 	way.peer_connected.connect(_on_joined.bind(ways.size()))
-	way.peer_disconnected.connect(_on_left)
+	way.peer_disconnected.connect(_on_left.bind(ways.size()))
 	ways.append(way)
 
 
+# A guest picks its own id. One that comes in as somebody already aboard must not take their place.
 func _on_joined(id: int, way: int) -> void:
+	if full or home.has(id):
+		ways[way].disconnect_peer(id, true)
+		return
 	home[id] = way
 	peer_connected.emit(id)
 
 
-func _on_left(id: int) -> void:
-	home.erase(id)
-	peer_disconnected.emit(id)
-
-
-# The way whose packet is read next.
-func waiting() -> MultiplayerPeer:
-	for way in ways:
-		if way.get_available_packet_count() > 0:
-			return way
-	return null
+func _on_left(id: int, way: int) -> void:
+	if home.get(id) == way:
+		home.erase(id)
+		peer_disconnected.emit(id)
 
 
 func _poll() -> void:
-	for way in ways:
+	for i in ways.size():
+		var way := ways[i]
 		way.poll()
+		while way.get_available_packet_count() > 0:
+			var from := way.get_packet_peer()
+			var packet := [from, way.get_packet_channel(), way.get_packet_mode(), way.get_packet()]
+			if home.get(from) == i:
+				inbox.append(packet)
 
 
 func _get_available_packet_count() -> int:
-	return ways.reduce(func(sum: int, way: MultiplayerPeer) -> int: return sum + way.get_available_packet_count(), 0)
+	return inbox.size()
 
 
 func _get_packet_peer() -> int:
-	return waiting().get_packet_peer()
+	return inbox[0][0]
 
 
 func _get_packet_channel() -> int:
-	return waiting().get_packet_channel()
+	return inbox[0][1]
 
 
 func _get_packet_mode() -> TransferMode:
-	return waiting().get_packet_mode()
+	return inbox[0][2]
 
 
 func _get_packet_script() -> PackedByteArray:
-	return waiting().get_packet()
+	return inbox.pop_front()[3]
 
 
 func _put_packet_script(buffer: PackedByteArray) -> Error:
@@ -121,6 +125,7 @@ func _close() -> void:
 		way.close()
 	ways.clear()
 	home.clear()
+	inbox.clear()
 
 
 func _get_connection_status() -> ConnectionStatus:
