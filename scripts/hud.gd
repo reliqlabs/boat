@@ -75,6 +75,7 @@ func build_panel() -> void:
 	add_button(box, "resume", toggle_pause)
 	body_button = add_button(box, "", func() -> void:
 		Player.mine.stocky = not Player.mine.stocky)
+	add_button(box, "tutorial", OS.shell_open.bind("https://duckduckgo.com/?q=sailing+classes+near+me"))
 	if Net.steam and Net.lobby_id != 0:
 		add_button(box, "invite", Net.invite)
 	if multiplayer.is_server():
@@ -111,7 +112,7 @@ func _process(_delta: float) -> void:
 	if panel.visible:
 		body_button.visible = p != null
 		if p:
-			body_button.text = "body: long body" if p.stocky else "body: long legs"
+			body_button.text = "body: short and wide" if p.stocky else "body: tall and thin"
 	if not p:
 		status.text = "connecting."
 		return
