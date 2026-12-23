@@ -21,6 +21,8 @@ var chat := LineEdit.new()
 var panel := PanelContainer.new()
 var body_button: Button
 var sea_button: Button
+var pad_button: Button
+var resume: Button
 
 
 func _ready() -> void:
@@ -40,7 +42,6 @@ func _ready() -> void:
 	info.position = Vector2(8, 6)
 	info.add_theme_font_size_override("font_size", 12)
 	add_child(info)
-	keys.text = KEYS
 	keys.modulate.a = 0.75
 	keys.add_theme_font_size_override("font_size", 11)
 	keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -89,12 +90,15 @@ func build_panel() -> void:
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 180
 	panel.add_child(box)
-	add_button(box, "resume", toggle_pause)
+	resume = add_button(box, "resume", toggle_pause)
 	body_button = add_button(box, "", func() -> void:
 		Player.mine.stocky = not Player.mine.stocky)
 	add_button(box, "tutorial", OS.shell_open.bind("https://duckduckgo.com/?q=sailing+classes+near+me"))
 	if Net.steam and Net.lobby_id != 0:
 		add_button(box, "invite", Net.invite)
+	pad_button = add_button(box, "add gamepad player", func() -> void:
+		Net.add_window(Net.free_pad())
+		toggle_pause())
 	sea_button = add_button(box, "new sea", func() -> void:
 		game.ask_new_sea.rpc_id(1)
 		toggle_pause())
@@ -112,9 +116,22 @@ func add_button(box: Container, text: String, action: Callable) -> Button:
 
 func toggle_pause() -> void:
 	panel.visible = not panel.visible
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if panel.visible else Input.MOUSE_MODE_CAPTURED
+	if panel.visible:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		resume.grab_focus()
+	else:
+		Pad.grab_mouse()
 	if Player.mine:
 		Player.mine.paused = panel.visible
+
+
+func _input(event: InputEvent) -> void:
+	Pad.notice(event)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.device == Pad.index and event.pressed and event.button_index == JOY_BUTTON_START:
+		toggle_pause()
 
 
 func set_chat(open: bool) -> void:
@@ -137,6 +154,8 @@ func _process(_delta: float) -> void:
 	dot.position = (tint.size - dot.size) / 2.0
 	var p := Player.mine
 	if panel.visible:
+		# A guest who came through Steam knows no address to give.
+		pad_button.visible = Net.free_pad() >= 0 and (multiplayer.is_server() or Net.pending.has("address"))
 		sea_button.visible = game.captain == multiplayer.get_unique_id()
 		body_button.visible = p != null
 		if p:
@@ -144,9 +163,10 @@ func _process(_delta: float) -> void:
 	if not p:
 		status.text = "connecting."
 		return
-	prompt.text = p.prompt
+	keys.text = Pad.HELP if Pad.used else KEYS
+	prompt.text = Pad.words(p.prompt)
 	var held := game.items.held_by(p.peer)
-	hands.text = "%s\n%s" % [Items.title(held), p.fishing.hint() if held.kind == Items.ROD else HOW_TO.get(held.kind, "")] if held else ""
+	hands.text = "%s\n%s" % [Items.title(held), Pad.words(p.fishing.hint()) if held.kind == Items.ROD else Pad.words(HOW_TO.get(held.kind, ""))] if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
@@ -165,7 +185,7 @@ func _process(_delta: float) -> void:
 
 func status_text(p: Player) -> String:
 	if game.all_sunk():
-		return "no boats left. n for a new sea."
+		return Pad.words("no boats left. n for a new sea.")
 	if p.state == Player.DEAD:
 		return "you drowned. %d." % ceili(p.dead_t)
 	if p.in_water:

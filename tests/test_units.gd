@@ -32,6 +32,7 @@ func _ready() -> void:
 	test_tumble()
 	test_rigging()
 	test_two_ways_in()
+	test_gamepad()
 	print("test_units: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -845,3 +846,66 @@ func poll_until(crew: Array[SceneMultiplayer], done: Callable) -> void:
 		for api in crew:
 			api.poll()
 		OS.delay_msec(2)
+
+
+func test_gamepad() -> void:
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var boat := Boat.new(Fleet.DINGHY)
+	add_child(boat)
+	boat.global_position = Vector3(3000.0, 0.3, 3000.0)
+	var items := Items.new()
+	add_child(items)
+	var player := Player.new()
+	player.name = "1"
+	add_child(player)
+	player.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 0.6))
+	player.yaw = PI
+	player.pitch = -0.9
+	var tilt := func(axis: JoyAxis, to: float) -> void:
+		var e := InputEventJoypadMotion.new()
+		e.axis = axis
+		e.axis_value = to
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+	var press := func(button: JoyButton) -> void:
+		for down: bool in [true, false]:
+			var e := InputEventJoypadButton.new()
+			e.button_index = button
+			e.pressed = down
+			Input.parse_input_event(e)
+			Input.flush_buffered_events()
+	var steps := func(n: int) -> void:
+		for i in n:
+			player._physics_process(1.0 / 60.0)
+
+	tilt.call(JOY_AXIS_LEFT_Y, -1.0)
+	steps.call(12)
+	check(player.pos.z > 0.9, "the left stick walks where the player looks, z %.2f" % player.pos.z)
+	tilt.call(JOY_AXIS_LEFT_Y, 0.1)
+	var at := player.pos
+	steps.call(5)
+	check(player.pos == at, "a stick near its middle does nothing")
+	press.call(JOY_BUTTON_X)
+	check(boat.station_of(1) == "tiller", "x takes the post in view, got '%s'" % boat.station_of(1))
+	tilt.call(JOY_AXIS_LEFT_X, 0.5)
+	steps.call(1)
+	check(boat.axis.get("tiller", 0.0) > 0.2 and boat.axis.tiller < 0.7, "the stick moves the tiller by degrees, %.2f" % boat.axis.get("tiller", 0.0))
+	tilt.call(JOY_AXIS_LEFT_X, 0.0)
+	var yaw := player.yaw
+	tilt.call(JOY_AXIS_RIGHT_X, 1.0)
+	steps.call(10)
+	tilt.call(JOY_AXIS_RIGHT_X, 0.0)
+	check(wrapf(player.yaw - yaw, -PI, PI) < -0.3, "the right stick turns the head")
+	Pad.index = 1
+	press.call(JOY_BUTTON_X)
+	check(boat.station_of(1) == "tiller", "somebody else's pad does nothing here")
+	Pad.index = 0
+	press.call(JOY_BUTTON_X)
+	check(boat.station_of(1) == "", "x lets go again")
+	Pad.used = true
+	check(Pad.words("e  raise main, jib   r  reefed") == "x  raise main, jib   y  reefed" and Pad.words("it's running. let go.") == "it's running. let go.", "advice names the buttons")
+	Pad.used = false
+	for node in get_children():
+		node.free()

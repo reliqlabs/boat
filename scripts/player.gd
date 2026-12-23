@@ -17,6 +17,7 @@ const CLIMB_DROP := 0.8  # feet below the gunwale while hanging on it
 const DROWN_TIME := 8.0
 const RESPAWN_TIME := 15.0
 const LOOK_SPEED := 0.0022
+const PAD_LOOK := 3.2  # rad/s with the stick right over
 const AIM_RANGE := 2.2
 const AIM_CONE := deg_to_rad(30.0)
 const BAIL_COOLDOWN := 0.8
@@ -158,7 +159,7 @@ func _ready() -> void:
 	add_child(arc)
 	display_name = Net.steam.getPersonaName() if Net.steam else "player %s" % name
 	respawn()
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	Pad.grab_mouse()
 
 
 # On the starting dock, facing the boats.
@@ -272,23 +273,33 @@ func tumble_view(delta: float) -> void:
 	camera.basis = camera.basis.slerp(tilt, k)
 
 
-# shortcut: hardcoded keys, move to InputMap when adding rebinding or controller support
+# shortcut: hardcoded keys and buttons, move to InputMap when adding rebinding
 func key(code: Key) -> bool:
-	return not paused and Input.is_physical_key_pressed(code)
+	return not paused and (Input.is_physical_key_pressed(code) or Pad.held(code))
 
 
 func clicking() -> bool:
-	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	return not paused and (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Pad.pulled(JOY_AXIS_TRIGGER_RIGHT))
 
 
 func cancelling() -> bool:
-	return not paused and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	return not paused and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Pad.pulled(JOY_AXIS_TRIGGER_LEFT))
 
 
-# WASD in the current frame's (x, z), at most length 1.
+# WASD or the left stick as (right, back), each -1 to 1.
+func push() -> Vector2:
+	var keys := Vector2(float(key(KEY_D)) - float(key(KEY_A)), float(key(KEY_S)) - float(key(KEY_W)))
+	return keys if keys != Vector2.ZERO or paused else Pad.stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
+
+
+# The same in the current frame's (x, z), at most length 1.
 func move_dir() -> Vector2:
-	var v := Vector2(float(key(KEY_D)) - float(key(KEY_A)), float(key(KEY_S)) - float(key(KEY_W)))
-	return v.limit_length().rotated(-yaw)
+	return push().limit_length().rotated(-yaw)
+
+
+func look(turn: Vector2) -> void:
+	yaw = wrapf(yaw - turn.x, -PI, PI)
+	pitch = clampf(pitch - turn.y, -deg_to_rad(85), deg_to_rad(85))
 
 
 # Heavy items slow their carrier down.
@@ -329,16 +340,16 @@ func jump() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority() or paused or limp:
 		return
+	var code := Pad.key_of(event)
 	if event is InputEventMouseMotion:
-		yaw = wrapf(yaw - event.screen_relative.x * LOOK_SPEED, -PI, PI)
-		pitch = clampf(pitch - event.screen_relative.y * LOOK_SPEED, -deg_to_rad(85), deg_to_rad(85))
+		look(event.screen_relative * LOOK_SPEED)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		read_click(event.pressed)
-	elif event is InputEventKey and not event.pressed and event.physical_keycode == KEY_G and aiming:
+	elif code == KEY_G and not event.is_pressed() and aiming:
 		aiming = false
 		Items.instance.throw_held.rpc_id(1, look_dir())
-	elif event is InputEventKey and event.pressed and not event.echo and state != DEAD:
-		match event.physical_keycode:
+	elif code != KEY_NONE and event.is_pressed() and state != DEAD:
+		match code:
 			KEY_E:
 				interact()
 			KEY_R:
@@ -363,6 +374,9 @@ func _physics_process(dt: float) -> void:
 	bail_t = maxf(0.0, bail_t - dt)
 	crouch = not limp and key(KEY_CTRL) and not in_water
 	stun = maxf(0.0, stun - dt)
+	if not paused and not limp:
+		var turn := Pad.stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
+		look(turn * turn.length() * PAD_LOOK * dt)
 	match state:
 		ABOARD:
 			tick_aboard(dt)
@@ -606,10 +620,10 @@ func work_station(station: String) -> void:
 	var at: Vector2 = boat.places[station]
 	pos = Vector3(at.x, boat.deck.floor_y, at.y)
 	slide_vel = Vector2.ZERO
-	var v := float(key(KEY_W)) - float(key(KEY_S))
+	var v := -push().y
 	prompt = "w  in   s  out   e  let go"
 	if station == "tiller":
-		v = float(key(KEY_D)) - float(key(KEY_A))
+		v = push().x
 		prompt = "a d  steer   e  let go"
 	else:
 		var index := station.get_slice(":", 1).to_int()

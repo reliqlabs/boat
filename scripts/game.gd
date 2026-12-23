@@ -186,6 +186,6 @@ func ask_new_sea() -> void:
 		start_run.rpc(randi(), run_id + 1)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	if event.is_pressed() and event.physical_keycode == KEY_N and all_sunk():
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_pressed() and Pad.key_of(event) == KEY_N and all_sunk():
 		ask_new_sea.rpc_id(1)

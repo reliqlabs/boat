@@ -12,15 +12,20 @@ var steam: Object = null  # set only when Steam is running and init succeeded
 var lobby_id := 0
 var pending := {}  # {mode: "host" | "join", transport: "enet" | "steam", address: String}
 var last_error := ""
+var given: Array[int] = []  # gamepads that play in another window
 var direct: ENetMultiplayerPeer  # the host's way in for guests without Steam
 
 
 func _ready() -> void:
 	multiplayer.peer_connected.connect(_on_crew_changed.unbind(1))
 	multiplayer.peer_disconnected.connect(_on_crew_changed.unbind(1))
-	if DisplayServer.get_name() != "headless" and Engine.has_singleton("Steam"):
-		start_steam()
 	var args := OS.get_cmdline_user_args()
+	if args.has("--pad"):
+		# The window beside this one already speaks for the account and the loudspeakers.
+		AudioServer.set_bus_mute(0, true)
+		get_window().unfocusable = true
+	elif DisplayServer.get_name() != "headless" and Engine.has_singleton("Steam"):
+		start_steam()
 	var join_at := args.find("--join")
 	# --server hosts without a player of its own.
 	if args.has("--host") or args.has("--server"):
@@ -145,7 +150,35 @@ func close() -> void:
 
 func leave() -> void:
 	close()
+	if Pad.second:
+		get_tree().quit()
+		return
 	get_tree().change_scene_to_file.call_deferred("res://scenes/menu.tscn")
+
+
+# A gamepad nobody plays with yet, or -1.
+func free_pad() -> int:
+	for pad in Input.get_connected_joypads():
+		if pad not in given and not (pad == Pad.index and Pad.used):
+			return pad
+	return -1
+
+
+# Opens a window beside this one for somebody else at this computer, who plays with that gamepad.
+func add_window(pad: int) -> void:
+	given.append(pad)
+	if not Pad.used:
+		Pad.index = -1
+	var room := DisplayServer.screen_get_usable_rect(get_window().current_screen)
+	var half := Vector2i(room.size.x / 2, mini(room.size.y - 40, room.size.x * 9 / 32))
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = half
+	get_window().position = room.position + Vector2i(0, 40)
+	var args := PackedStringArray(["--resolution", "%dx%d" % [half.x, half.y], "--position", "%d,%d" % [room.position.x + half.x, room.position.y + 40]])
+	if not OS.has_feature("template"):
+		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
+	args.append_array(["--", "--join", pending.get("address", "127.0.0.1"), "--pad", str(pad)])
+	OS.create_instance(args)
 
 
 func invite() -> void:
