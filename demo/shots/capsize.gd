@@ -11,7 +11,7 @@ func action() -> void:
 	# Start 16 m ahead of the breaking stretch of the 10:00 swell.
 	var at := surge * 7.91 - across * 18.0
 	var bow := Sea.wind(at).normalized().rotated(Vector3.UP, deg_to_rad(-12.0))
-	var b := put_boat(DINGHY_2, at, bow, 8.5)
+	var b := put_boat(DINGHY_2, at, bow, 8.5, 0.9)
 	trimmed[b] = false
 	b.trims.fill(deg_to_rad(30.0))
 	b.angles.fill(-deg_to_rad(30.0))
@@ -47,18 +47,18 @@ func action() -> void:
 			assert(b.global_basis.y.y > 0.90 and skipper.is_on_boat())
 		if i == 110:
 			assert(Sea.current(here).length() > 4.0 and skipper.limp)
-			assert(bow.angle_to(-b.global_basis.z) > deg_to_rad(60))
+			assert(bow.angle_to(-b.global_basis.z) > deg_to_rad(45))
 		if i == 130 or i == 230:
 			print("Roll at frame %d: %.1f degrees" % [i, rad_to_deg(atan2(-b.global_basis.x.y, b.global_basis.y.y))])
 			assert(b.global_basis.y.y < 0.0)
 		if i == 230:
 			assert(helm.in_water and mate.in_water and lookout.in_water and skipper.in_water)
-		var k := smoothstep(65, 155, i)
-		var chase := smoothstep(148, 235, i)
+		var k := smoothstep(44, 132, i)
+		var chase := smoothstep(133, 235, i)
 		var leap := smoothstep(48, 86, i) * (1.0 - smoothstep(90, 130, i))
-		var eye := here + surge * (3.2 - 2.2 * k - 3.7 * chase) + across * (3.8 + 0.7 * k + 1.45 * leap)
-		eye.y = maxf(here.y + 1.65 + 1.65 * k + 2.3 * leap - 1.25 * chase, Sea.height(eye.x, eye.z) + 1.4)
-		var focus := here + Vector3.UP * (1.2 - 0.95 * k + 0.45 * leap) + surge * (1.1 * k - 3.45 * chase)
+		var eye := here + surge * (3.2 - 4.8 * k - 1.1 * chase) + across * (3.8 + 1.9 * k - 1.6 * chase)
+		eye.y = maxf(here.y + 1.65 + 2.5 * k + 1.6 * leap - 2.05 * chase, Sea.height(eye.x, eye.z) + 1.4)
+		var focus := here + Vector3.UP * (1.2 - 0.95 * k + 0.45 * leap) + surge * (0.65 * k - 2.95 * chase)
 		look_from(eye, focus, 53.0)
 		await get_tree().physics_frame
 
@@ -69,7 +69,7 @@ func underwater() -> void:
 	# Sea life gathers where the camera first goes under.
 	look_from(at + Vector3(0, 6, 1), at)
 	var bow := Sea.wind(at).normalized().rotated(Vector3.UP, deg_to_rad(-20.0))
-	var b := put_boat(DINGHY, at, bow, 8.5)
+	var b := put_boat(DINGHY, at, bow, 8.5, 0.5)
 	trimmed[b] = false
 	b.trims.fill(deg_to_rad(30.0))
 	b.angles.fill(-deg_to_rad(30.0))
@@ -122,10 +122,12 @@ func underwater() -> void:
 			assert(me.in_water and Sea.covers(cam.global_position))
 			roll("under")
 		var t := i / 60.0
-		var focus := me.feet() + Vector3(-0.08, 1.22, 0.46)
+		var focus := me.feet() + Vector3(0.15, 1.34, 0.46)
 		focus.y = lerpf(focus.y, -2.9, 0.09)
-		look_from(focus + Vector3(1.67 - t * 0.63, -0.55, -2.93 + t * 0.12), focus, 60.0)
+		look_from(focus + Vector3(-0.35 - t * 0.52, -0.55, -3.45 + t * 0.12), focus, 60.0)
 		await secs(1.0 / 60.0)
+	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())
+	assert(b.gaps.count(0.0) == b.gaps.size())
 
 
 # The host receives the boom hit. Show the same body animation its peers see.

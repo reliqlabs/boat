@@ -57,3 +57,4 @@ func action() -> void:
 		if i == 90:
 			assert(Sea.swell(Vector2(b.position.x, b.position.z)).y > 0.8)
 		await get_tree().physics_frame
+	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())

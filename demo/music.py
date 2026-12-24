@@ -7,7 +7,7 @@ RATE = 44100
 BAR = RATE * 5 // 6
 TAU = 2 * np.pi
 rng = np.random.default_rng(1668)
-mix = np.zeros((54 * BAR, 2))
+mix = np.zeros((61 * BAR, 2))
 
 # One dot holds a note for another sixteenth. A dash starts a rest.
 call = 'D5... A4. F5.. E5 D5.'
@@ -17,6 +17,8 @@ score = {
     'cast': [('', ''), ('', 'A3. -. E5. -. C#5. -.')],
     'race': [('D', call), ('Bb', answer), ('G', 'G4. D5. Bb4 A4 G4. Eb5.. D5'),
              ('A', turn), ('D', 'F4. A4. D5.. A4 F5. E5.')],
+    'ram': [('D', 'D4 D4 F4 D4 A4 D4 Bb4 D4 C#5 D4 E5 F5'), ('G', 'G5... D5. Bb4.. G4. -'),
+            ('A', 'A4.. C#5.. E5 C#5 A4 G4..')],
     'boom': [('F', 'C5.. D5 - A4 F5.. -..'), ('D', 'A5..... F5.. D5..'), ('A', 'E5... C#5. A4.. E4..')],
     'fish': [('D', 'D5. - A4 - F5. - E5. D5.'), ('C', 'C5. G4. E5. C5 G5 E5. D5 C5'),
              ('A', 'A4 E5 C#5 Bb5 A5 G5 E5 C#5 A4 -..'), ('D', 'D5. A5 F5 D6.... D5..')],
@@ -25,6 +27,8 @@ score = {
               ('A', 'C#5 A4 E5 C#5 A5. G5 E5 Bb5 A5 G5 E5'), ('D', 'D5..... A4.. F4..'),
               ('Bb', 'D4.. Bb3. F4 C5... Bb4.'), ('G', 'G4... D5. Bb4 A4 G4. D4.'),
               ('A', 'E4.. C#4.. Bb4... A4.')],
+    'gybe': [('D', 'D4.... F4. A4.. G4.'), ('Bb', 'Bb4.. A4 Bb4. C5. D5. E5 F5'),
+             ('G', 'G5... -. F5... -.'), ('A', '-.. E5... C#5. A4..')],
     'capsize': [('D', 'D5... A4. F5.. E5 C#5.'), ('Eb', 'Eb5.. Bb4. G5... F5 D5.'),
                 ('B', 'D#5. F#5.. B4. D#5.. C#5.'), ('A', 'A4. E5. C#5.. Bb4....')],
     'under': [('D', 'D5..... A4.. F5..'), ('Bb', 'E5... D5. Bb4... F4.')],
@@ -48,7 +52,7 @@ bars = []
 for section, lines in score.items():
     start[section] = len(bars)
     bars.extend((section, i, name, line) for i, (name, line) in enumerate(lines))
-assert len(bars) == 54
+assert len(bars) == 61
 tines = np.zeros(BAR * len(score['night']))
 scale = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
@@ -91,7 +95,7 @@ def pulse(p, duty):
 def lead(section, i, at, n, length):
     pluck = section == 'fish' and i < 3 or section == 'fuse' or section == 'boom' and i == 0 and at > start['boom']
     deep = section == 'under'
-    wild = section in ('capsize', 'smash', 'buckets')
+    wild = section in ('ram', 'gybe', 'capsize', 'smash', 'buckets')
     if section == 'night':
         t = clock(length + .36)
         p = phase(n, t, .055 * np.sin(TAU * 3.4 * t))
@@ -139,7 +143,7 @@ def lead(section, i, at, n, length):
 
 def rhythm(b, section, i, root, chord, busy):
     fish = section == 'fish' and i < 3
-    heavy = section == 'storm' and not busy
+    heavy = section in ('storm', 'gybe') and not busy
     fuse = section == 'fuse'
     broad = heavy or section == 'peace'
     level = .54 if fish or fuse else 1
@@ -220,7 +224,7 @@ def kit(b, section, index, busy):
     gain = .62 if section == 'fish' and index < 3 else 1
     if section == 'peace' and index:
         gain = .17
-    if section == 'storm' and not busy:
+    if section in ('storm', 'gybe') and not busy:
         drum(b, 'kick' if index % 2 == 0 or index == 5 else 'snare', 1.45)
         drum(b + .5, 'tom', .88)
         t = clock(1)
@@ -240,7 +244,7 @@ def kit(b, section, index, busy):
             drum(b + (8 + i) / 12, 'tom', .42 + i * .13, .66 - .4 * i)
 
 
-fills = {('race', 4), ('fish', 2), ('storm', 4), ('storm', 8), ('capsize', 2), ('island', 1),
+fills = {('race', 4), ('ram', 2), ('gybe', 1), ('fish', 2), ('storm', 4), ('storm', 8), ('capsize', 2), ('island', 1),
          ('smash', 2), ('buckets', 2), ('dock', 2), ('whale', 2)}
 for b, (section, i, name, line) in enumerate(bars):
     tick = 0
@@ -280,8 +284,12 @@ for b, (section, i, name, line) in enumerate(bars):
     third = 3 if name in ('D', 'G', 'E') else 4
     seventh = name == 'A' or section == 'island' and i == 1
     chord = [0, third, 6 if name == 'E' else 7, 10 if seventh else 12]
+    # Nothing keeps time while the masts come down.
+    if section == 'gybe' and i > 1:
+        rhythm(b, section, i, root, chord, False)
+        continue
     busy = (section in ('boom', 'island', 'smash', 'buckets', 'dock') or section == 'storm' and i in (3, 4)
-            or section == 'capsize' and i in (1, 2) or section == 'whale' and i == 0)
+            or section == 'ram' and i or section == 'capsize' and i in (1, 2) or section == 'whale' and i == 0)
     rhythm(b, section, i, root, chord, busy)
     if section not in ('under', 'night'):
         kit(b, section, i, busy)
@@ -291,8 +299,9 @@ catch = start['fish'] + 3
 storm = start['storm']
 thunder = storm + 5
 title = start['title']
-impacts = {start['race'], slap, catch, thunder, start['island'], start['smash'], start['dock'], title}
-accents = {start[s] for s in ('boom', 'fish', 'storm', 'capsize', 'fuse', 'buckets', 'peace', 'whale')}
+masts = [start['gybe'] + at for at in (2, 2.5, 3.25)]
+impacts = {start['race'], start['ram'] + 1, *masts, slap, catch, thunder, start['island'], start['smash'], start['dock'], title}
+accents = {start[s] for s in ('ram', 'boom', 'fish', 'storm', 'gybe', 'capsize', 'fuse', 'buckets', 'peace', 'whale')}
 accents.update((start['race'] + 2, storm + 2, storm + 7, start['capsize'] + 2, start['smash'] + 1))
 for b in sorted(impacts | accents):
     drum(b, 'crash', 1.34 if b in impacts else .82, -.23)
@@ -310,6 +319,16 @@ for i, crest in enumerate((.75, 2, 2.875)):
     shape = np.interp(t, (0, .5, .55, t[-1]), (0, .56, 1, 0))
     add(storm + crest - 2/3, swell * shape ** 2, .26 if i == 1 else .165, .47 * (-1)**i)
 
+# Timber: a dry snap, splinters after it, and the weight coming down.
+timber = np.random.default_rng(1805)
+for at, strength in ((start['ram'] + 1, .8), *zip(masts, (1, .85, 1.1))):
+    for lag, part in ((0, 1), (.045, .5), (.08, .38), (.15, .42), (.23, .2)):
+        t = clock(.22)
+        snap = np.diff(timber.standard_normal(len(t)), prepend=0) * np.exp(-85 * t)
+        add(at + lag, snap * envelope(t, .0004), .5 * part * strength, .5 * (-1) ** round(lag * 50))
+    t = clock(.8)
+    p = phase(43, t, 14 * np.exp(-9 * t) - 7 * t)
+    add(at, np.sin(TAU * p) * np.exp(-5 * t) * envelope(t), .5 * strength)
 # A short crack followed by low, irregular rolls.
 for offset, strength, length in ((0, 1, 1.55), (1, .43, 1), (2.5, 1.65, 1.15)):
     source = weather if offset else rng
@@ -356,7 +375,7 @@ def stutter(bar, division, count):
 
 for section, offset, division, count in (
     ('cast', .5, 12, 4), ('cast', 1.5, 24, 9), ('race', 2.75, 12, 3), ('race', 4.5, 6, 3),
-    ('boom', .5, 12, 3), ('fish', 2.75, 24, 3), ('storm', 3.75, 12, 3), ('storm', 4.75, 24, 6),
+    ('ram', .5, 24, 12), ('gybe', 1.5, 12, 6), ('boom', .5, 12, 3), ('fish', 2.75, 24, 3), ('storm', 3.75, 12, 3), ('storm', 4.75, 24, 6),
     ('storm', 6.75, 24, 6), ('capsize', .75, 24, 6), ('capsize', 2.5, 12, 4),
     ('island', .75, 24, 6), ('island', 1.5, 6, 3), ('fuse', .75, 12, 3),
     ('smash', .75, 24, 6), ('smash', 2.5, 12, 6), ('buckets', .5, 24, 4),
@@ -464,7 +483,7 @@ slice_at(start['night'], len(score['night']))[:] += tines[:, None]
 side = (mix[:, 0] - mix[:, 1]) * .5
 mix[:, 0] += side
 mix[:, 1] -= side
-for end, gap in ((start['race'], 1/8), (slap, 1/12), (catch, 1/8), (thunder, 1/24),
+for end, gap in ((start['race'], 1/8), (start['ram'] + 1, 1/12), (masts[0], 1/6), (slap, 1/12), (catch, 1/8), (thunder, 1/24),
                  (thunder + 1, 1/24), (thunder + 2.5, 1/24), (start['island'], 1/8),
                  (start['smash'], 1/24), (smash, 1/3), (title, 1/4), (len(bars), 1/8)):
     slice_at(end - gap, gap)[:] = 0
@@ -474,7 +493,7 @@ for end, gap in ((start['race'], 1/8), (slap, 1/12), (catch, 1/8), (thunder, 1/2
         slice_at(end, 1/24)[:40] *= np.linspace(0, 1, 40)[:, None]
 mix[:100] *= np.linspace(0, 1, 100)[:, None]
 master = .81 * np.tanh(mix * .654)
-assert len(master) == 1984500 and np.max(np.abs(master)) <= .89
+assert len(master) == len(bars) * BAR and np.max(np.abs(master)) <= .89
 output = Path('/tmp/boat-demo/music.wav')
 output.parent.mkdir(parents=True, exist_ok=True)
 with wave.open(str(output), 'wb') as wav:

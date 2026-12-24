@@ -1,16 +1,16 @@
 extends Stage
 
-const LEAD := 48
+const LEAD := 57
 
 
 func action() -> void:
-	weather(9.5, 10.0)
+	weather(8.0, 10.0)
 	var sea := open_water()
-	var bow := Sea.wind(sea).normalized().rotated(Vector3.UP, deg_to_rad(-15.0))
-	var boat := put_boat(DINGHY, sea, bow, 5.6)
+	var bow := Sea.wind(sea).normalized().rotated(Vector3.UP, deg_to_rad(-10.0))
+	var boat := put_boat(DINGHY, sea, bow, 4.0)
 	trimmed[boat] = false
-	boat.trims.fill(deg_to_rad(72.0))
-	boat.angles.fill(-deg_to_rad(72.0))
+	boat.trims.fill(deg_to_rad(48.0))
+	boat.angles.fill(-deg_to_rad(48.0))
 	var helm := crew(boat, boat.places.tiller, -0.3)
 	helm.stocky = true
 	post(helm, boat, "tiller")
@@ -48,13 +48,13 @@ func action() -> void:
 			face(bowman, pirate.feet())
 			helm.yaw = -0.25 - 0.6 * sin(PI * smoothstep(50, 147, i))
 		var out := smoothstep(46, 94, i)
-		var pan := smoothstep(22, 76, i)
+		var pan := smoothstep(10, 56, i)
 		var chase := smoothstep(94, 157, i)
 		var aft := Basis(Vector3.UP, boat.global_rotation.y)
 		var focus := boat.global_position + aft * Vector3(0.3, 0.97, 0.55)
 		var target := pirate.feet() + Vector3.UP * 1.23
 		focus = focus.lerp(target, out * (0.61 + chase * 0.2))
-		var angle := lerpf(1.51, 0.25, pan) + chase * 0.53
+		var angle := lerpf(1.51, 0.06, pan) + out * 0.19 + chase * 0.53
 		var offset := Vector3(sin(angle), 0.10 + pan * 0.42 - out * 0.22 - chase * 0.1, cos(angle))
 		var eye := focus + aft * offset * (3.1 + 2.15 * out - chase * 0.95)
 		look_from(eye, focus, 48.0 + 9 * out)
@@ -69,4 +69,6 @@ func action() -> void:
 			splash = i
 			print("In water at frame ", splash)
 	assert(hit == 50 and pirate.in_water and splash < 150)
-	assert(boat.knocked_at.size() == 1 and lookout.is_on_boat() and bowman.is_on_boat())
+	assert(boat.knocked_at.size() == 1 and helm.is_on_boat() and lookout.is_on_boat() and bowman.is_on_boat())
+	assert(boat.downed.count(1) == 0 and boat.parted.count(0) == boat.parted.size())
+	assert(boat.gaps.count(0.0) == boat.gaps.size())

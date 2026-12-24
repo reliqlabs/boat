@@ -8,9 +8,10 @@ func action() -> void:
 	var down := downwind()
 	var flank := down.cross(Vector3.UP)
 	# Here the short chop breaks along the same line as the storm swell.
-	var peak := Vector3(-20, 0, -34)
+	var peak := Vector3(-329.7, 0, -114.1)
 	var bow := -down.rotated(Vector3.UP, deg_to_rad(15))
-	var b := put_boat(DINGHY, peak + down * 4.5, bow, 4.5, 0.52)
+	var b := put_boat(DINGHY, peak + down * 5.0, bow, 4.5, 0.52)
+	b.angles.fill(Rig.flag_angle(b.global_basis.inverse() * (Sea.wind(b.position) - b.linear_velocity)))
 	course(b, bow)
 	post(crew(b, b.places.tiller), b, "tiller")
 	var mate := crew(b, b.places["sheet:0"])
@@ -24,7 +25,7 @@ func action() -> void:
 		if i == 49: watcher.walk = Vector2(0.13, -0.26)
 		if i == 72:
 			watcher.keys[KEY_CTRL] = true
-			watcher.walk = Vector2(0.32, -0.7)
+			watcher.walk = Vector2(0.08, -0.6)
 		if i == 96:
 			var at := Vector2(b.position.x, b.position.z)
 			assert(Sea.swell(at).y > 0.95 and b.rotation.x > deg_to_rad(20.0))
@@ -39,3 +40,4 @@ func action() -> void:
 		look_from(eye, aim, 49.0)
 		if i >= 14: assert(not Sea.covers(cam.global_position) and watcher.state == Player.ABOARD)
 		await get_tree().physics_frame
+	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())

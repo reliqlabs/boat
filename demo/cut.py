@@ -10,24 +10,26 @@ EDITS = [
     ("cast_off", 0, 0),
     ("wind", 100, 0),
     ("race_wide", 200, 24),
-    ("boom", 350, 0),  # knocks him overboard on the beat at 400
-    ("troll", 500, 0),  # and he goes in after the fish on the beat at 650
-    ("rollers", 700, 0),
-    ("bail", 850, 0),
-    ("strike_island", 950, 0),  # lightning strikes a tree on the first frame's beat
-    ("storm", 1050, 5),  # and a boat on the beat at 1075
-    ("capsize", 1150, 40),
-    ("under", 1350, 0),
-    ("night", 1450, 0),
-    ("island", 1577, 0),  # hits the beach on the beat at 1600
-    ("lantern", 1750, 0),  # smashes on the beat at 1850
-    ("burn_close", 1900, 0),
-    ("douse", 2000, 0),
-    ("pier", 2150, 0),
-    ("finale", 2300, 0),  # the whale lands on the beat at 2450
-    ("title", 2550, 0),
+    ("ram", 350, 0),  # stoves in the dinghy on the beat at 400
+    ("boom", 500, 0),  # knocks him overboard on the beat at 550
+    ("troll", 650, 0),  # and he goes in after the fish on the beat at 800
+    ("rollers", 850, 0),
+    ("bail", 1000, 0),
+    ("strike_island", 1100, 0),  # lightning strikes a tree on the first frame's beat
+    ("storm", 1200, 5),  # and a boat on the beat at 1225
+    ("gybe", 1300, 23),  # takes her masts at 1400, 1424 and 1461
+    ("capsize", 1500, 40),
+    ("under", 1700, 0),
+    ("night", 1800, 0),
+    ("island", 1927, 0),  # hits the beach on the beat at 1950
+    ("lantern", 2100, 0),  # smashes on the beat at 2200
+    ("burn_close", 2250, 0),
+    ("douse", 2350, 0),
+    ("pier", 2500, 0),
+    ("finale", 2650, 0),  # the whale lands on the beat at 2800
+    ("title", 2900, 0),
 ]
-FRAMES = 2700
+FRAMES = 3050
 FPS = 60
 WORK = Path("/tmp/boat-demo")
 FILM = Path(__file__).with_name("boat-demo.mp4")
@@ -72,7 +74,7 @@ def cut(clips):
     if missing:
         sys.exit("The film was left alone. Film or make these first:\n" + "\n".join(missing))
     inputs += ["-i", music]
-    length = FRAMES // FPS
+    length = FRAMES / FPS
     audio = ["-map", f"{len(EDITS)}:a", "-af", f"apad=whole_dur={length},atrim=duration={length}",
              "-c:a", "aac", "-b:a", "256k"]
     subprocess.run([

@@ -9,6 +9,7 @@ func action() -> void:
 	var bow := -downwind().rotated(Vector3.UP, deg_to_rad(9.0))
 	# The crest reaches the mainmast on the lightning beat.
 	var b := put_boat(KETCH, Vector3(75, 0, 17.5), bow, 7.3)
+	b.angles.fill(Rig.flag_angle(b.global_basis.inverse() * (Sea.wind(b.position) - b.linear_velocity)))
 	var side := b.global_basis.x
 	course(b, bow)
 	post(crew(b, b.places.tiller), b, "tiller")
@@ -44,3 +45,4 @@ func action() -> void:
 		look_from(eye, aim, 69.0 + 52.0 * sky - 10.0 * push)
 		if i >= 30: assert(b.sail_fires[0] > 0.0 and b.sail_fires[2] > 0.0)
 		await get_tree().physics_frame
+	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())

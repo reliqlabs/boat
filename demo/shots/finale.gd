@@ -10,6 +10,7 @@ func action() -> void:
 	var b := put_boat(DINGHY, at, bow, 2.4)
 	trimmed[b] = false
 	b.trims.fill(deg_to_rad(45.0))
+	b.angles.fill(deg_to_rad(45.0))
 	b.sides[1] = 1
 	var skipper := crew(b, b.places.tiller)
 	post(skipper, b, "tiller")
@@ -24,7 +25,7 @@ func action() -> void:
 	await secs(0.35)
 	var whale := Whale.instance
 	var across := 0.26
-	var strike := at + Vector3(-6.62, 0.0, 3.37) + bow * 1.4
+	var strike := at + Vector3(-7.52, 0.0, 3.9)
 	var start := strike - Whale.ahead(across) * Whale.ALONG * Whale.AIR
 	start.y = Sea.height(start.x, start.z)
 	whale.breach(start, across)
@@ -41,7 +42,7 @@ func action() -> void:
 		if i >= 21 and mate.state == Player.ABOARD:
 			face(mate, start if whale.t < 0.35 else whale.global_position)
 		if i == IMPACT:
-			assert(absf(whale.t - Whale.AIR) < 1.0 / 60.0)
+			assert(is_equal_approx(whale.t, Whale.AIR))
 			assert(whale.flung.size() >= 2 and whale.global_position.distance_to(b.global_position) < 2.0)
 			shake(0.045)
 		if i == 168:
@@ -57,3 +58,5 @@ func action() -> void:
 		if i == 249:
 			assert(b.global_basis.y.y < -0.5)
 		await get_tree().physics_frame
+	assert(b.global_basis.y.y < -0.5)
+	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())
