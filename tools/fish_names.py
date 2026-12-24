@@ -115,7 +115,7 @@ def breed(fish, rng):
     known = {c for names in fish.values() for c in names}
     bends = adjectives({n.split()[1] for n in fish})
     cut_genus = seams(genera, 3)
-    genus_fronts = [f for f, _ in cut_genus.values()]
+    genus_fronts = sorted(f for f, _ in cut_genus.values())
 
     genders = collections.defaultdict(collections.Counter)
     for name in fish:
