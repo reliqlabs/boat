@@ -6,6 +6,8 @@ class_name Wash extends Node3D
 
 const MOST := 1600
 const SEEN := 160.0  # m from the camera
+# Which side of a boat's planks a flying block keeps to.
+enum { OUT, IN, EITHER }
 
 static var instance: Wash
 
@@ -61,20 +63,20 @@ static func pour(at: Vector3, dir: Vector3) -> void:
 	var rng := instance.rng
 	for i in 26:
 		var spread := Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.55
-		instance.toss(at + spread * 0.15, dir * rng.randf_range(3.0, 5.5) + Vector3.UP * 1.6 + spread, rng.randf_range(0.05, 0.15))
+		instance.toss(at + spread * 0.15, dir * rng.randf_range(3.0, 5.5) + Vector3.UP * 1.6 + spread, rng.randf_range(0.05, 0.15), EITHER)
 
 
-func toss(at: Vector3, speed: Vector3, size: float) -> void:
+func toss(at: Vector3, speed: Vector3, size: float, side := OUT) -> void:
 	var up := speed.y * speed.y + 19.6 * (at.y - Sea.height(at.x, at.z))
-	put(at, speed, size, (speed.y + sqrt(maxf(up, 0.0))) / 9.8, rng.randf_range(0.4, 1.3))
+	put(at, speed, size, (speed.y + sqrt(maxf(up, 0.0))) / 9.8, rng.randf_range(0.4, 1.3), side)
 
 
 func foam(at: Vector3, speed: Vector3, size: float) -> void:
 	put(at, speed, size, 0.0, rng.randf_range(0.8, 2.4))
 
 
-func put(at: Vector3, speed: Vector3, size: float, flight: float, life: float) -> void:
-	multi.set_instance_transform(next, Transform3D(Basis(speed, Vector3(size, flight, life), Vector3(Sea.time, 0.0, 0.0)), at))
+func put(at: Vector3, speed: Vector3, size: float, flight: float, life: float, side := OUT) -> void:
+	multi.set_instance_transform(next, Transform3D(Basis(speed, Vector3(size, flight, life), Vector3(Sea.time, side, 0.0)), at))
 	next = (next + 1) % MOST
 
 
@@ -135,7 +137,7 @@ func churn(b: Boat, before: Transform3D, dt: float) -> void:
 			if over > 0.0 and now.basis.y.y > 0.0:
 				# The sea comes in over the side.
 				for n in count(35.0 * minf(over * 5.0, 1.0) * run.length(), dt):
-					toss(at, out * rng.randf_range(-2.4, -0.4) + Vector3.UP * rng.randf_range(0.4, 1.8) + speed * 0.5, rng.randf_range(0.08, 0.22) * big)
+					toss(at, out * rng.randf_range(-2.4, -0.4) + Vector3.UP * rng.randf_range(0.4, 1.8) + speed * 0.5, rng.randf_range(0.08, 0.22) * big, IN)
 			# How hard the hull shoves the water aside, or slaps down on it.
 			var push := maxf(speed.dot(out), 0.0) + maxf(-speed.y - 0.7, 0.0) * 0.8
 			if push > 0.45:
@@ -151,7 +153,7 @@ func churn(b: Boat, before: Transform3D, dt: float) -> void:
 			var hole := now * (b.hydro.gunwales[k] * Vector3(0.9, 0.0, 0.95) + Vector3.UP * (deck.floor_y + 0.05))
 			var head: float = Sea.height(hole.x, hole.z) - (hole.y - 0.1 * b.spec.depth)
 			for n in count(140.0 * b.gaps[k] * clampf(head * 4.0, 0.0, 1.0), dt):
-				toss(hole, now.basis * Vector3(-signf(b.hydro.gunwales[k].x) * rng.randf_range(0.6, 2.0), rng.randf_range(0.8, 2.2), rng.randfn() * 0.4) + b.linear_velocity, rng.randf_range(0.06, 0.15) * big)
+				toss(hole, now.basis * Vector3(-signf(b.hydro.gunwales[k].x) * rng.randf_range(0.6, 2.0), rng.randf_range(0.3, 1.2), rng.randfn() * 0.4) + b.linear_velocity * Vector3(1, 0, 1), rng.randf_range(0.06, 0.15) * big, IN)
 	# The wake left behind the transom.
 	var wide := deck.half[-1].y
 	var stern := now * Vector3(rng.randf_range(-wide, wide), 0.0, deck.half_length)

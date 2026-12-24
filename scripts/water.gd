@@ -167,12 +167,16 @@ func _process(_delta: float) -> void:
 		b.append(Vector4(w[2], w[4], 0.0, 0.0))
 	var inverses := []
 	var hulls: Array[Vector4] = []
+	var dry := 0
 	for boat in Boat.fleet:
-		# Rolled this far, or full, the sea is inside the hull too.
-		if boat.sunk or boat.global_basis.y.y < 0.35 or boat.bilge > 0.8 * boat.hydro.max_bilge:
+		if boat.sunk:
 			continue
-		inverses.append(Projection(boat.global_transform.affine_inverse()))
-		hulls.append(Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
+		# Rolled this far, or full, the sea is inside the hull too.
+		var wet := boat.global_basis.y.y < 0.35 or boat.bilge > 0.8 * boat.hydro.max_bilge
+		var n := hulls.size() if wet else dry
+		dry += int(not wet)
+		inverses.insert(n, Projection(boat.global_transform.affine_inverse()))
+		hulls.insert(n, Vector4(boat.deck.half_length, boat.deck.half_width, boat.deck.gunwale_y, boat.deck.keel_y))
 	var under: bool = Sea.covers(eye)
 	var breeze: float = Sea.base_speed()
 	var lee_run: Vector2 = Sea.run()
@@ -195,7 +199,8 @@ func _process(_delta: float) -> void:
 		paint.set_shader_parameter("swell_beat", Vector2(sqrt(9.8 * k), Sea.topples_at))
 		paint.set_shader_parameter("harbour", Sea.harbour)
 		paint.set_shader_parameter("shelter", Sea.HARBOUR)
-		paint.set_shader_parameter("boat_count", hulls.size())
+		paint.set_shader_parameter("boat_count", dry)
+		paint.set_shader_parameter("hull_count", hulls.size())
 		paint.set_shader_parameter("boat_inverse", inverses)
 		paint.set_shader_parameter("hull", hulls)
 	var finer := Vector4.ZERO

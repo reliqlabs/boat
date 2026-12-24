@@ -19,6 +19,7 @@ global uniform vec4 wind; // direction x, z, speed at the camera, time
 // The inside of each floating hull is cut out of the sea, or it would show in the cockpit.
 const int MAX_BOATS = 8;
 uniform int boat_count = 0;
+uniform int hull_count = 0; // with the rolled and the swamped, which come last and are not cut out
 uniform mat4 boat_inverse[MAX_BOATS];
 uniform vec4 hull[MAX_BOATS]; // half-length, half-width, gunwale and keel height
 uniform vec2 profile[6]; // Deck.PROFILE
