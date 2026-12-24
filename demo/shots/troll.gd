@@ -61,7 +61,7 @@ func action() -> void:
 			face(helm, me.feet())
 			helm.keys[KEY_F] = true
 		await get_tree().physics_frame
-		if me.hooked == 4:
+		if me.hooked >= 0:
 			high = maxf(high, me.bobber.y - Sea.height(me.bobber.x, me.bobber.z))
 		if launch < 0 and me.limp:
 			launch = i

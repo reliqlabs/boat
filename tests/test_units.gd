@@ -27,6 +27,9 @@ func _ready() -> void:
 	test_throws_land_where_the_arc_says()
 	test_fish_can_be_caught()
 	test_fishing_under_way()
+	test_every_sea_has_its_own_fish()
+	test_a_cast_hooks_whoever_it_hits()
+	test_bluesky_bucket()
 	test_lanterns_hang_slide_and_break()
 	test_momentum()
 	test_tumble()
@@ -507,6 +510,113 @@ func test_fishing_under_way() -> void:
 		if low:
 			check(player.state == Player.ABOARD and fishing.state == Fishing.FIGHT, "a crouching angler holds a big tuna")
 	check(player.state == Player.WORLD and player.limp and fishing.state == Fishing.IDLE, "a standing one goes in after it")
+	for node in get_children():
+		node.free()
+
+
+func test_every_sea_has_its_own_fish() -> void:
+	var here := Fish.names_in(7)
+	check(here == Fish.names_in(7) and here != Fish.names_in(8), "a sea always has the same fish, and another sea has others")
+	var common := {}
+	var latin := {}
+	for pair: Array in here:
+		common[pair[0]] = true
+		latin[pair[1]] = true
+		check(pair[0].length() > 3 and pair[1].split(" ").size() == 2, "a fish has a common and a scientific name: %s" % [pair])
+	check(common.size() == Fish.COUNT and latin.size() == Fish.COUNT, "no two species share a name")
+	seed(1)
+	var sizes := [0, 0, 0, 0, 0]
+	var seen := {}
+	for i in 10000:
+		var species := Fish.roll()
+		sizes[Fish.KINDS.find(Fish.kind(species))] += 1
+		seen[species] = true
+	for i in 5:
+		check(absf(sizes[i] / 100.0 - Fish.KINDS[i].weight) < 2.0, "names leave the sizes as they were: %s" % [sizes])
+	check(seen.size() == Fish.COUNT, "every species bites, %d did" % seen.size())
+
+
+func test_a_cast_hooks_whoever_it_hits() -> void:
+	seed(3)
+	var world := World.new()
+	add_child(world)
+	world.generate(42)
+	var items := Items.new()
+	add_child(items)
+	var crew: Array[Player] = []
+	for i in 2:
+		var p := Player.new()
+		p.name = str(i + 1)
+		add_child(p)
+		p.display_name = ["ann", "bob"][i]
+		crew.append(p)
+	var ann := crew[0]
+	var bob := crew[1]
+	var duck := InputEventKey.new()
+	duck.physical_keycode = KEY_CTRL
+	duck.pressed = true
+	Input.parse_input_event(duck)
+	Input.flush_buffered_events()
+	items.spawn(Items.ROD, 1.0, -1, Vector3.ZERO, -1, ann.peer)
+	# [where bob is, along the dock and to the side, does he crouch, what comes of it]
+	for act: Array in [[Vector2(28, 0), false, "bob, 75.0 kg."], [Vector2(28, 0), true, "the line snapped."],
+			[Vector2(28, 1), false, "no water there."], [Vector2(36, 9), false, "bob, 75.0 kg."]]:
+		var swims: bool = act[0].y > 5.0
+		ann.respawn()
+		bob.respawn()
+		ann.note = ""
+		ann.pos = world.dock_point(36.0, 0.0)
+		bob.pos = world.dock_point(act[0].x, act[0].y)
+		if swims:
+			bob.sink_t = 5.0
+			bob.pos.y = Sea.height(bob.pos.x, bob.pos.z) - Player.FLOAT_DEPTH - Player.SINK_SPEED * bob.sink_t
+		bob.crouch = act[1]
+		var start := bob.pos
+		var to := (bob.pos if act[0].y != 1.0 else world.dock_point(28.0, 0.0)) - ann.pos
+		ann.yaw = atan2(-to.x, -to.z)
+		var far := inverse_lerp(Fishing.CAST_MIN, Fishing.CAST_MAX, 8.4 if not swims else 9.0)
+		var hooked := false
+		for i in 60 * 30:
+			click(ann.fishing.state == Fishing.IDLE or ann.fishing.charge < far or (ann.fishing.state == Fishing.FIGHT and ann.tension < 550.0) or act[1])
+			if act[1] and ann.fishing.state == Fishing.CHARGING and ann.fishing.charge >= far:
+				click(false)
+			ann._physics_process(1.0 / 60.0)
+			if ann.note != "":
+				break
+			hooked = hooked or bob.captors() == [ann]
+			if hooked or not swims:
+				bob.tick_world(1.0 / 60.0)
+		click(false)
+		ann._physics_process(1.0 / 60.0)
+		check(ann.note == act[2], "bob at %s, crouching %s: '%s' and not '%s'" % [act[0], act[1], ann.note, act[2]])
+		check(hooked == (act[0].y != 1.0) and bob.captors().is_empty(), "only a direct hit hooks him, and in the end he is off the line")
+		var moved := (bob.pos - start) * Vector3(1, 0, 1)
+		if act[1] or not hooked:
+			check(moved.length() < 0.1, "he stays where he is: %s" % moved)
+		else:
+			check(bob.apart(ann) <= Fishing.LAND_AT and bob.state == Player.WORLD, "he is reeled in: %.1f m away" % bob.apart(ann))
+		if swims:
+			bob.tick_world(1.0 / 60.0)
+			check(not bob.in_water and bob.pos.y > World.PIER_TOP - 0.1, "out of the water, onto the dock: %s" % bob.pos)
+	duck.pressed = false
+	Input.parse_input_event(duck)
+	Input.flush_buffered_events()
+	for node in get_children():
+		node.free()
+
+
+func test_bluesky_bucket() -> void:
+	var items := Items.new()
+	add_child(items)
+	items.spawn(Items.BUCKET, 1.5, -1, Vector3.ZERO)
+	items.spawn(Items.ROD, 1.0, -1, Vector3.ZERO)
+	var plain := items.nodes.duplicate()
+	items.set_bluesky(true)
+	items.spawn(Items.BUCKET, 1.5, -1, Vector3.ZERO)
+	check(items.nodes[1] != plain[1] and items.nodes[2] == plain[2], "the option swaps every bucket and nothing else")
+	var sizes := [1, 3].map(func(id: int) -> Vector3: return items.nodes[id].get_child(0).get_aabb().size)
+	check(sizes[0] == sizes[1] and sizes[0] != plain[1].get_child(0).get_aabb().size, "old and new buckets look the same: %s" % [sizes])
+	items.set_bluesky(false)
 	for node in get_children():
 		node.free()
 

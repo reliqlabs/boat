@@ -20,6 +20,7 @@ var talk := Label.new()
 var chat := LineEdit.new()
 var panel := PanelContainer.new()
 var body_button: Button
+var bucket_button: Button
 var sea_button: Button
 var pad_button: Button
 var resume: Button
@@ -93,6 +94,8 @@ func build_panel() -> void:
 	resume = add_button(box, "resume", toggle_pause)
 	body_button = add_button(box, "", func() -> void:
 		Player.mine.stocky = not Player.mine.stocky)
+	bucket_button = add_button(box, "", func() -> void:
+		game.items.set_bluesky(not Items.bluesky))
 	add_button(box, "tutorial", OS.shell_open.bind("https://duckduckgo.com/?q=sailing+classes+near+me"))
 	if Net.steam and Net.lobby_id != 0:
 		add_button(box, "invite", Net.invite)
@@ -156,6 +159,7 @@ func _process(_delta: float) -> void:
 	if panel.visible:
 		pad_button.visible = Net.free_pad() >= 0 and Net.address_here() != ""
 		sea_button.visible = game.captain == multiplayer.get_unique_id()
+		bucket_button.text = "bluesky bucket: %s" % ("on" if Items.bluesky else "off")
 		body_button.visible = p != null
 		if p:
 			body_button.text = "body: short and wide" if p.stocky else "body: tall and thin"
@@ -165,7 +169,7 @@ func _process(_delta: float) -> void:
 	keys.text = Pad.HELP if Pad.used else KEYS
 	prompt.text = Pad.words(p.prompt)
 	var held := game.items.held_by(p.peer)
-	hands.text = "%s\n%s" % [Items.title(held), Pad.words(p.fishing.hint()) if held.kind == Items.ROD else Pad.words(HOW_TO.get(held.kind, ""))] if held else ""
+	hands.text = "%s\n%s" % [Items.title(held), about(p, held.kind)] if held else ""
 	bite.visible = p.fishing.state == Fishing.BITE
 	tension.visible = p.fishing.state == Fishing.FIGHT
 	tension.value = p.tension
@@ -182,11 +186,21 @@ func _process(_delta: float) -> void:
 		tint.color = Color.TRANSPARENT
 
 
+# The line under the name of what is in hand.
+func about(p: Player, kind: int) -> String:
+	if kind < Items.ROD:
+		return Fish.names[kind][1]
+	return Pad.words(p.fishing.hint() if kind == Items.ROD else HOW_TO.get(kind, ""))
+
+
 func status_text(p: Player) -> String:
 	if game.all_sunk():
 		return Pad.words("no boats left. n for a new sea.")
 	if p.state == Player.DEAD:
 		return "you drowned. %d." % ceili(p.dead_t)
+	var lines := p.captors()
+	if lines:
+		return "%s hooked you.%s" % [lines[0].display_name, "" if p.in_water else " crouch to hold on."]
 	if p.in_water:
 		return "you can't swim."
 	if p.is_on_boat() and p.boat.ablaze():
@@ -216,5 +230,5 @@ func info_text(p: Player) -> String:
 			lines.append("fish %d, %.1f kg" % [catch.size(), catch.reduce(func(sum: float, it: Dictionary) -> float: return sum + it.kg, 0.0)])
 	var best := game.items.best
 	if best:
-		lines.append("best %s, %.1f kg" % [Fish.KINDS[best[0]].name, best[1]])
+		lines.append("best %s, %.1f kg" % [Fish.names[best[0]][0], best[1]])
 	return "\n".join(lines)

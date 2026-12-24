@@ -97,6 +97,9 @@ func watch(dt: float) -> void:
 		tell("you are aboard the %s." % Lookout.boat_name(boat))
 	if changed("limp", limp) and limp:
 		tell("you were knocked off your feet.")
+	var lines := captors()
+	if changed("lines", lines.size()) and lines:
+		tell("%s has you on a fishing line." % lines[-1].display_name)
 	if changed("storm", Sea.storm() > 0.15):
 		tell("a storm is coming up." if Sea.storm() > 0.15 else "the storm is over.")
 	if state == ABOARD:

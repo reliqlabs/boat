@@ -1,9 +1,9 @@
 class_name Items extends Node3D
 
-# Everything that can be carried: fish (kinds 0 to 4, see Fish.KINDS) and gear.
+# Everything that can be carried: fish, whose kind is their species, and gear.
 # The host decides every pick up, throw and landing; each peer moves loose items itself in between.
 
-enum { ROD = 5, BUCKET, LANTERN }
+enum { ROD = Fish.COUNT, BUCKET, LANTERN }
 const GEAR := {ROD: ["rod", 1.0], BUCKET: ["bucket", 1.5], LANTERN: ["lantern", 2.0]}  # name, kg
 const REACH := 2.0
 const CORD := 0.36  # m from the hand to the foot of a hanging lantern
@@ -19,6 +19,7 @@ const FISH_COLORS := [Color(0.65, 0.70, 0.75), Color(0.25, 0.45, 0.50), Color(0.
 enum { AIR = -3, SEA, LAND }
 
 static var instance: Items
+static var bluesky := false  # how buckets look on this screen; it changes nothing else
 
 # id -> {kind, kg, holder, boat, pos, vel, hook}. holder is a peer id or 0. boat is a fleet index, or -1
 # for the world. pos and vel are boat-local on a boat, world otherwise. hook is the index of the boat's
@@ -38,7 +39,15 @@ func _enter_tree() -> void:
 static func title(it: Dictionary) -> String:
 	if it.kind >= ROD:
 		return GEAR[it.kind][0]
-	return "%s, %.1f kg" % [Fish.KINDS[it.kind].name, it.kg]
+	return "%s, %.1f kg" % [Fish.names[it.kind][0], it.kg]
+
+
+func set_bluesky(on: bool) -> void:
+	bluesky = on
+	for id: int in all:
+		if all[id].kind == BUCKET:
+			nodes[id].queue_free()
+			nodes[id] = build(self, BUCKET, all[id].kg)
 
 
 func held_by(peer: int) -> Dictionary:
@@ -214,12 +223,12 @@ func put_down() -> void:
 @rpc("any_peer", "call_local", "reliable")
 func land_fish(species: int, kg: float) -> void:
 	var p := Player.caller(self)
-	if not p or p.state > Player.ABOARD or species < 0 or species >= Fish.KINDS.size() or not is_finite(kg):
+	if not p or p.state > Player.ABOARD or species < 0 or species >= Fish.COUNT or not is_finite(kg):
 		return
 	var id := held_id(p)
 	if id == 0 or all[id].kind != ROD:
 		return
-	kg = clampf(kg, Fish.KINDS[species].min, Fish.KINDS[species].max)
+	kg = clampf(kg, Fish.kind(species).min, Fish.kind(species).max)
 	var floor_y := p.boat.deck.floor_y if p.state == Player.ABOARD else World.instance.ground_height(p.pos.x, p.pos.z)
 	move(id, 0, p.boat_id if p.state == Player.ABOARD else -1, Vector3(p.pos.x, floor_y, p.pos.z))
 	spawn(species, kg, -1, p.feet(), -1, p.peer)
@@ -249,17 +258,17 @@ func _physics_process(dt: float) -> void:
 			fly(id, it, dt)
 
 
-func hand(p: Player) -> Transform3D:
-	return p.global_transform * Transform3D(Basis.IDENTITY, p.grip())
+func hand(p: Player, body := p.global_transform) -> Transform3D:
+	return body * Transform3D(Basis.IDENTITY, p.grip())
 
 
 # A rod in the hand, pulled down by what is on the line.
-func rod(p: Player) -> Transform3D:
-	return hand(p) * Transform3D(Basis(Vector3.RIGHT, 0.5 - 0.6 * minf(p.tension / Fishing.LINE_LIMIT, 1.0)), Vector3.ZERO)
+func rod(p: Player, body := p.global_transform) -> Transform3D:
+	return hand(p, body) * Transform3D(Basis(Vector3.RIGHT, 0.5 - 0.6 * minf(p.tension / Fishing.LINE_LIMIT, 1.0)), Vector3.ZERO)
 
 
-func tip(p: Player) -> Vector3:
-	return rod(p) * Vector3(0, 0.03, -1.35)
+func tip(p: Player, body := p.global_transform) -> Vector3:
+	return rod(p, body) * Vector3(0, 0.03, -1.35)
 
 
 # A pendulum hung from a hand or a hook: walking, turning, jumping and the boat all set it going. Only for
@@ -390,6 +399,8 @@ static func build(parent: Node, kind: int, kg: float) -> Node3D:
 			b.lay(Vector3(0.045, 0.045, 0.8), Vector3(0, 0.02, -0.1), Color(0.35, 0.22, 0.12))
 			b.lay(Vector3(0.03, 0.03, 0.9), Vector3(0, 0.03, -0.9), Color(0.48, 0.34, 0.18))
 			b.lay(Vector3(0.08, 0.09, 0.09), Vector3(0, -0.03, 0.1), Color(0.3, 0.3, 0.32))
+		BUCKET when bluesky:
+			lay_bluesky(b)
 		BUCKET:
 			var tin := Color(0.47, 0.49, 0.52)
 			for turn in 4:
@@ -410,13 +421,36 @@ static func build(parent: Node, kind: int, kg: float) -> Node3D:
 			node.add_child(light)
 		_:
 			var long := Fish.length(kg)
-			var skin: Color = FISH_COLORS[kind]
+			var skin: Color = FISH_COLORS[kind % FISH_COLORS.size()]
 			b.lay(Vector3(0.75, 0.2, 0.14) * long, Vector3(-0.075, 0.1, 0) * long, skin, Basis.IDENTITY, 0.0)
 			b.lay(Vector3(0.18, 0.29, 0.05) * long, Vector3(0.36, 0.145, 0) * long, skin.darkened(0.2), Basis.IDENTITY, 0.0)
 			b.lay(Vector3(0.61, 0.06, 0.15) * long, Vector3(-0.13, 0.035, 0) * long, skin.lightened(0.5), Basis.IDENTITY, 0.0)
 			b.lay(Vector3(0.05, 0.05, 0.16) * long, Vector3(-0.36, 0.14, 0) * long, Color(0.05, 0.05, 0.05), Basis.IDENTITY, 0.0)
 	b.build(node)
 	return node
+
+
+# The one from multipail.com: a flat edge to sweep into, a spout across from it, marks up the side.
+static func lay_bluesky(b: Blocks) -> void:
+	var blue := Color(0.06, 0.38, 0.86)
+	var wire := Color(0.6, 0.62, 0.65)
+	for strip: Vector3 in [Vector3(0.28, 0.19, 0.025), Vector3(0.18, 0.04, -0.09), Vector3(0.08, 0.03, -0.125)]:
+		b.lay(Vector3(strip.x, 0.02, strip.y), Vector3(0, 0.02, strip.z), blue.darkened(0.35), Basis.IDENTITY, 0.0)
+	# [middle of a wall, its width, the way it faces]
+	for wall: Array in [[Vector2(0, 0.12), 0.3, 0.0], [Vector2(-0.14, 0.03), 0.18, PI / 2.0], [Vector2(0.14, 0.03), 0.18, PI / 2.0],
+			[Vector2(-0.075, -0.12), 0.21, PI / 5.0], [Vector2(0.075, -0.12), 0.21, -PI / 5.0]]:
+		var facing := Basis(Vector3.UP, wall[2])
+		b.lay(Vector3(wall[1], 0.3, 0.02), Vector3(wall[0].x, 0.16, wall[0].y), blue, facing, 0.0)
+		for rim: Vector2 in [Vector2(0.305, 0.045), Vector2(0.24, 0.035)]:
+			b.lay(Vector3(wall[1] + 0.025, 0.02, rim.y), Vector3(wall[0].x, rim.x, wall[0].y), blue.lightened(0.18), facing, 0.0)
+	for i in 5:
+		b.lay(Vector3(0.004, 0.006, 0.05 if i % 2 else 0.03), Vector3(0.152, 0.06 + 0.035 * i, 0.07), Color.WHITE, Basis.IDENTITY, 0.0)
+	for side: float in [-1.0, 1.0]:
+		var bend: Array[Vector3] = [Vector3(side * 0.17, 0.22, 0.03), Vector3(side * 0.17, 0.13, -0.12), Vector3(side * 0.06, 0.1, -0.23)]
+		for i in 2:
+			var run := bend[i + 1] - bend[i]
+			b.lay(Vector3(0.01, 0.01, run.length()), bend[i] + run / 2.0, wire, Basis.looking_at(run), 0.0)
+	b.lay(Vector3(0.12, 0.03, 0.03), Vector3(0, 0.1, -0.23), Color(0.95, 0.95, 0.93), Basis.IDENTITY, 0.0)
 
 
 # A swinging lantern, hung from where its hand or hook is now.

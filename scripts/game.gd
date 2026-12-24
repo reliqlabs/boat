@@ -159,6 +159,7 @@ func start_run(new_seed: int, id: int) -> void:
 	# All chance in a run flows from its seed, so the same inputs replay it exactly.
 	seed(hash([run_seed, multiplayer.get_unique_id()]))
 	Sea.configure(run_seed)
+	Fish.names = Fish.names_in(run_seed)
 	world.generate(run_seed)
 	pier_fire.reset()
 	weather.reset()

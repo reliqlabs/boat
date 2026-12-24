@@ -1,7 +1,7 @@
 class_name Fishing extends RefCounted
 
 # Works from a boat, a pier or the beach. The angler's own client runs the whole fight; the host only hears
-# about a landed fish.
+# about a landed fish. A float that flies into someone hooks them instead; their own client moves them.
 
 enum { IDLE, CHARGING, CASTING, WAITING, BITE, FIGHT }
 const CHARGE_TIME := 1.2
@@ -16,6 +16,10 @@ const JERK_TIME := 0.28  # s, and then a run's first jerk is over; too short to 
 const JERK := 2.6  # times its pull
 const HOLD_STANDING := 250.0  # N an angler resists before being dragged
 const HOLD_CROUCHED := 500.0
+const HIT := 0.4  # m from the middle of someone that a float still catches on them
+const REEL := 1.5  # m/s
+const STRETCH := 300.0  # N for each m a line with a person on it is too short
+const SLIP := 3.0  # 1/s at which that eases off while nobody reels
 
 var angler: Player
 var state := IDLE
@@ -46,6 +50,7 @@ func stop(note := "") -> void:
 	angler.bite_t = 0.0
 	angler.hooked = -1
 	angler.hooked_kg = 0.0
+	angler.snagged = 0
 	angler.run_time = -1.0
 	if note != "":
 		angler.say(note)
@@ -65,11 +70,19 @@ func tick(dt: float) -> void:
 		CHARGING:
 			charge = minf(1.0, charge + dt / CHARGE_TIME)
 			if not down:
-				cast_line()
+				mark = aim()
+				state = CASTING
+				cast_t = 0.0
 		CASTING:
+			var from := lob(mark, cast_t)
 			cast_t = minf(1.0, cast_t + dt / (0.25 + 0.04 * angler.feet().distance_to(mark)))
 			angler.bobber = lob(mark, cast_t)
-			if cast_t == 1.0:
+			var hit := struck(from, angler.bobber)
+			if hit:
+				snag(hit)
+			elif cast_t == 1.0 and is_dry(mark):
+				stop("no water there.")
+			elif cast_t == 1.0:
 				var line := mark - angler.feet()
 				dist = Vector2(line.x, line.z).length()
 				wait_for_bite()
@@ -93,30 +106,45 @@ func tick(dt: float) -> void:
 			else:
 				tow()
 		FIGHT:
-			fight(dt, down)
+			if angler.snagged != 0:
+				haul(dt, down)
+			else:
+				fight(dt, down)
 
 
-func cast_line() -> void:
-	mark = aim()
-	var in_boat := func(b: Boat) -> bool:
-		var l := b.to_local(mark)
-		return not b.sunk and b.deck.contains(l.x, l.z)
-	if World.instance.ground_height(mark.x, mark.z) > mark.y - 0.3 or Boat.fleet.any(in_boat):
-		stop("no water there.")
-		return
-	state = CASTING
-	cast_t = 0.0
-
-
-# Where the float would land if it were cast now.
+# Where the float would come down if it were cast now: on the water, the ground or a deck.
 func aim() -> Vector3:
 	var at := angler.eye() + Vector3.FORWARD.rotated(Vector3.UP, angler.heading()) * lerpf(CAST_MIN, CAST_MAX, charge)
-	at.y = Sea.height(at.x, at.z)
+	at.y = maxf(Sea.height(at.x, at.z), World.instance.ground_height(at.x, at.z))
+	var b := angler.deck_at(at, false)
+	if b:
+		var l := b.to_local(at)
+		at.y = b.to_global(Vector3(l.x, b.deck.floor_y, l.z)).y
 	return at
 
 
+func is_dry(at: Vector3) -> bool:
+	return World.instance.ground_height(at.x, at.z) > Sea.height(at.x, at.z) - 0.3 or angler.deck_at(at, false) != null
+
+
+# Whoever the float has just flown into.
+func struck(from: Vector3, to: Vector3) -> Player:
+	for p: Player in Player.all.values():
+		if p == angler or p.state == Player.DEAD:
+			continue
+		var top := p.feet() + Vector3.UP * (0.3 if p.limp else p.eye_height())
+		# The hook hangs under its float, so it still finds someone going down.
+		if p.state == Player.WORLD:
+			top.y = maxf(top.y, Sea.height(top.x, top.z))
+		var near := Geometry3D.get_closest_points_between_segments(from, to, p.feet(), top)
+		if near[0].distance_to(near[1]) < HIT:
+			return p
+	return null
+
+
 func lob(to: Vector3, t: float) -> Vector3:
-	var from := Items.instance.tip(angler)
+	# Not from the rod as drawn, or whom it hits would depend on the frame rate.
+	var from := Items.instance.tip(angler, Transform3D(Basis(Vector3.UP, angler.heading()), angler.feet()))
 	return from.lerp(to, t) + Vector3.UP * from.distance_to(to) * 0.7 * t * (1.0 - t)
 
 
@@ -169,7 +197,7 @@ func float_bobber(offset: float) -> void:
 func hook() -> void:
 	angler.bite_t = 0.0
 	angler.hooked = Fish.roll()
-	var kind: Dictionary = Fish.KINDS[angler.hooked]
+	var kind := Fish.kind(angler.hooked)
 	angler.hooked_kg = lerpf(kind.min, kind.max, randf() * randf())
 	pull = kind.pull * lerpf(0.6, 1.0, inverse_lerp(kind.min, kind.max, angler.hooked_kg))
 	stamina = kind.stamina * randf_range(0.7, 1.3)
@@ -180,6 +208,40 @@ func hook() -> void:
 	phase_t = randf_range(1.0, 3.0)
 	over_t = 0.0
 	state = FIGHT
+
+
+func snag(catch: Player) -> void:
+	angler.snagged = catch.peer
+	dist = angler.apart(catch)
+	over_t = 0.0
+	state = FIGHT
+
+
+# Someone on the line pulls as hard as they stretch it. It runs out while nobody reels.
+func haul(dt: float, reeling: bool) -> void:
+	var catch: Player = Player.all.get(angler.snagged)
+	if not catch or catch.state == Player.DEAD:
+		stop("it got away.")
+		return
+	angler.bobber = catch.feet() + Vector3.UP * catch.chest()
+	var gap := angler.apart(catch)
+	dist = minf(dist, gap)
+	dist = maxf(0.0, dist - REEL * dt) if reeling else lerpf(gap, dist, exp(-SLIP * dt))
+	angler.tension = (gap - dist) * STRETCH
+	# One in the water stays on the line until they have come out of it.
+	var wet := catch.state == Player.WORLD and catch.pos.y < Sea.height(catch.pos.x, catch.pos.z) - 0.5
+	if holds(dt) and gap <= LAND_AT and not wet:
+		stop("%s, %.1f kg." % [catch.display_name, Player.MASS])
+
+
+# False once the line is lost.
+func holds(dt: float) -> bool:
+	over_t = maxf(0.0, over_t + (dt if angler.tension > LINE_LIMIT else -dt))
+	if over_t > SNAP_TIME:
+		stop("the line snapped.")
+	elif dist > SPOOL:
+		stop("out of line.")
+	return state == FIGHT
 
 
 func fight(dt: float, reeling: bool) -> void:
@@ -200,7 +262,7 @@ func fight(dt: float, reeling: bool) -> void:
 		dist += 2.0 * dt
 	elif reeling:
 		target = pull * 0.4
-		dist -= 1.5 * dt
+		dist -= REEL * dt
 	if reeling:
 		stamina -= dt
 	elif running:
@@ -217,21 +279,6 @@ func fight(dt: float, reeling: bool) -> void:
 	var leap := clampf((angler.run_time - 0.1) / 0.8, 0.0, 1.0)
 	float_bobber(4.0 * leap * (1.0 - leap) * (0.4 + 0.32 * Fish.length(angler.hooked_kg)))
 
-	over_t = maxf(0.0, over_t + (dt if angler.tension > LINE_LIMIT else -dt))
-	if over_t > SNAP_TIME:
-		stop("the line snapped.")
-	elif dist > SPOOL:
-		stop("out of line.")
-	elif dist <= LAND_AT:
+	if holds(dt) and dist <= LAND_AT:
 		Items.instance.land_fish.rpc_id(1, angler.hooked, angler.hooked_kg)
-		stop("%s, %.1f kg." % [Fish.KINDS[angler.hooked].name, angler.hooked_kg])
-
-
-# Acceleration on the angler toward the fish, in the (x, z) of whatever they stand on.
-func drag() -> Vector2:
-	if state != FIGHT:
-		return Vector2.ZERO
-	var hold := HOLD_CROUCHED if angler.crouch else HOLD_STANDING
-	var spare := angler.tension - hold * (1.6 if angler.stocky else 1.0)
-	var toward := (angler.boat.to_local(angler.bobber) if angler.is_on_boat() else angler.bobber) - angler.pos
-	return Vector2(toward.x, toward.z).normalized() * maxf(0.0, spare) / Player.MASS
+		stop("%s, %.1f kg." % [Fish.names[angler.hooked][0], angler.hooked_kg])

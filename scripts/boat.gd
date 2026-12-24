@@ -614,12 +614,20 @@ func step_loads(dt: float) -> void:
 	inertia = spin
 
 
-# Fishing lines pull on the boat through the angler.
+# Fishing lines pull on the boat through the angler, and through whoever is on the hook.
 func step_lines() -> void:
 	for p: Player in Player.all.values():
-		if crew(p.peer) and p.tension > 0.0 and p.bobber.is_finite():
-			var rod := crew_point(p.pos, 1.2)
-			apply_force((p.bobber - rod).normalized() * clampf(p.tension, 0.0, 1500.0), rod - global_position)
+		if p.tension <= 0.0 or not p.bobber.is_finite():
+			continue
+		if crew(p.peer):
+			pull_line(crew_point(p.pos, 1.2), p.bobber, p.tension)
+		var catch := crew(p.snagged)
+		if catch:
+			pull_line(crew_point(catch.pos, catch.chest()), p.feet() + Vector3.UP * 1.2, p.tension)
+
+
+func pull_line(from: Vector3, to: Vector3, force: float) -> void:
+	apply_force((to - from).normalized() * clampf(force, 0.0, 1500.0), from - global_position)
 
 
 # Water velocity relative to the boat at a world point, in boat-local axes.

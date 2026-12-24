@@ -19,8 +19,11 @@ func _init() -> void:
 
 
 func draw(p: Player, delta: float) -> void:
-	cork.visible = p.hooked < 0 or p.hooked >= Fish.KINDS.size() or not is_finite(p.hooked_kg)
+	cork.visible = p.hooked < 0 or p.hooked >= Fish.COUNT or not is_finite(p.hooked_kg)
 	var end := p.bobber
+	var catch: Player = Player.all.get(p.snagged)
+	if catch:
+		end = catch.global_position + Vector3.UP * catch.chest()
 	if cork.visible:
 		cork.position = end
 		var down := p.bite_t > 0.0 and end.y < Sea.height(end.x, end.z) - 0.32
@@ -30,7 +33,7 @@ func draw(p: Player, delta: float) -> void:
 		end.y += 0.25
 	else:
 		if not fish:
-			var kind: Dictionary = Fish.KINDS[p.hooked]
+			var kind := Fish.kind(p.hooked)
 			var kg := clampf(p.hooked_kg, kind.min, kind.max)
 			fish = Items.build(self, p.hooked, kg)
 			long = Fish.length(kg)

@@ -39,6 +39,7 @@ func _ready() -> void:
 	await a_loose_gybe_breaks_the_rig()
 	await a_gale_breaks_one_thing_at_a_time()
 	await an_anchor_holds()
+	await a_line_between_two_aboard_goes_nowhere()
 	print("test_boat: %d failures" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
 
@@ -482,6 +483,36 @@ func a_gale_breaks_one_thing_at_a_time() -> void:
 	check(boat.lost("halyard:0") == "", "a reefed mast stands what a full sail would not")
 	boat.damage.fell(0)
 	check(boat.hoists[0] == 0.0 and boat.post_prompt("halyard:0") == "the mast is gone.", "a mast that is gone sets no sail")
+
+
+# Reeling in someone aboard the same boat must not sail her; someone ashore does tow her.
+func a_line_between_two_aboard_goes_nowhere() -> void:
+	var way := []
+	for aboard: bool in [true, false]:
+		launch(Vector3.ZERO, Fleet.KETCH)
+		var crew: Array[Player] = []
+		for i in 2:
+			var p := Player.new()
+			p.name = str(50 + i)
+			p.process_mode = Node.PROCESS_MODE_DISABLED
+			add_child(p)
+			p.to_boat(boat, Player.ABOARD, Vector3(0.0, boat.deck.floor_y, 2.0 - 4.0 * i))
+			crew.append(p)
+		await run(3.0)
+		var start := boat.global_position
+		if not aboard:
+			crew[1].state = Player.WORLD
+			crew[1].pos = start + Vector3(0, 1, -30)
+		crew[0].snagged = crew[1].peer
+		crew[0].tension = 500.0
+		crew[0].bobber = crew[1].feet() + Vector3.UP * crew[1].chest()
+		await run(3.0, func() -> bool:
+			crew[0].bobber = crew[1].feet() + Vector3.UP * crew[1].chest()
+			return false)
+		way.append((boat.global_position - start).length())
+		for p in crew:
+			p.free()
+	check(way[0] < 0.1 and way[1] > 0.5, "she moves %.2f m with both aboard, %.2f m toward one ashore" % way)
 
 
 func an_anchor_holds() -> void:

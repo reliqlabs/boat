@@ -47,6 +47,7 @@ var tension := 0.0  # N
 var bite_t := 0.0
 var hooked := -1  # species
 var hooked_kg := 0.0
+var snagged := 0  # peer id of whoever is on the line
 var run_time := -1.0  # seconds into a run, negative at rest
 var display_name := ""
 var said := ""
@@ -96,7 +97,7 @@ var shown_frame := [-1, -1]  # [state, boat_id] that shown_pos is relative to
 
 func _init() -> void:
 	add_child(Sync.make("Sync", 0.05, ["state", "boat_id", "pos", "yaw", "pitch", "crouch", "stocky", "pointing", "bobber", "tension",
-		"bite_t", "hooked", "hooked_kg", "run_time", "display_name", "limp", "launch", "rising"]))
+		"bite_t", "hooked", "hooked_kg", "snagged", "run_time", "display_name", "limp", "launch", "rising"]))
 
 
 func _enter_tree() -> void:
@@ -192,6 +193,38 @@ func eye_height() -> float:
 	if stocky:
 		return 0.7 if crouch else 1.02
 	return 0.9 if crouch else 1.6
+
+
+# Where a hook sits, up from the feet.
+func chest() -> float:
+	return 0.25 if limp else 0.7 * eye_height()
+
+
+# Metres to another player over the ground.
+func apart(p: Player) -> float:
+	return ((p.feet() - feet()) * Vector3(1, 0, 1)).length()
+
+
+# Everyone whose fishing line this player is on.
+func captors() -> Array:
+	return all.values().filter(func(p: Player) -> bool: return p.snagged == peer)
+
+
+# Acceleration toward the far end of a line, in the (x, z) of whatever they stand on.
+func tug(at: Vector3, force: float, hold: float) -> Vector2:
+	var toward := (boat.to_local(at) if is_on_boat() else at) - pos
+	return Vector2(toward.x, toward.z).normalized() * maxf(0.0, force - hold * (1.6 if stocky else 1.0)) / MASS
+
+
+# The same from their own line and every one they are hooked on.
+func drag() -> Vector2:
+	var sum := Vector2.ZERO
+	if fishing.state == Fishing.FIGHT:
+		sum = tug(bobber, tension, Fishing.HOLD_CROUCHED if crouch else Fishing.HOLD_STANDING)
+	for p: Player in captors():
+		if p.tension > 0.0:
+			sum += tug(p.feet(), minf(p.tension, 1500.0), Fishing.HOLD_CROUCHED if crouch else 0.0)
+	return sum
 
 
 # The hand that holds things, from the feet.
@@ -683,7 +716,7 @@ func tick_aboard(dt: float) -> void:
 			rebound(-vy)
 			flying = vy > 0.0
 	else:
-		var res := Deck.slide_step(p, slide_vel, boat.global_basis, dt, fishing.drag())
+		var res := Deck.slide_step(p, slide_vel, boat.global_basis, dt, drag())
 		p = res[0]
 		slide_vel = res[1]
 	if not flying:
@@ -702,8 +735,8 @@ func tick_aboard(dt: float) -> void:
 
 # A long step carries you onto a pier or the next boat. Otherwise you go in.
 func leave_boat(walk: Vector2) -> void:
-	# The fish won.
-	if fishing.drag() != Vector2.ZERO:
+	# The other end of the line won.
+	if drag() != Vector2.ZERO:
 		vy = 2.0
 		to_world(true)
 		return
@@ -776,10 +809,12 @@ func tick_world(dt: float) -> void:
 		var step := move_dir() * walk_speed() * dt
 		pos += Vector3(step.x, 0.0, step.y)
 	if in_water or vy != 0.0 or jumped:
+		if in_water:
+			slide_vel += drag() * dt
 		pos += Vector3(slide_vel.x, 0.0, slide_vel.y) * dt
 	else:
 		# A big enough fish drags its angler off the pier.
-		var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Basis.IDENTITY, dt, fishing.drag())
+		var res := Deck.slide_step(Vector2(pos.x, pos.z), slide_vel, Basis.IDENTITY, dt, drag())
 		pos = Vector3(res[0].x, pos.y, res[0].y)
 		slide_vel = res[1]
 	vy -= 9.8 * dt
@@ -814,9 +849,15 @@ func tick_world(dt: float) -> void:
 	pos += Sea.current(pos) * dt
 	slide_vel *= exp(-2.5 * dt)
 	jumped = false
-	sink_t += dt
+	var lines := captors()
+	if lines.is_empty():
+		sink_t += dt
 	pos.y = maxf(ground, water - FLOAT_DEPTH + up - SINK_SPEED * sink_t)
 	vy = 0.0
+	for p: Player in lines:
+		if apart(p) <= Fishing.LAND_AT:
+			land_beside(p)
+			return
 	if sink_t > DROWN_TIME:
 		state = DEAD
 		dead_t = RESPAWN_TIME
@@ -825,6 +866,17 @@ func tick_world(dt: float) -> void:
 		for b in Boat.fleet:
 			if not b.sunk and flail_by_hull(b, b.to_local(Vector3(pos.x, water, pos.z))):
 				return
+
+
+# Reeled right in, someone in the water comes out of it like any other fish.
+func land_beside(p: Player) -> void:
+	slide_vel = Vector2.ZERO
+	in_water = false
+	if p.state == ABOARD:
+		to_boat(p.boat, ABOARD, p.pos)
+		slide_vel = Vector2.ZERO
+	else:
+		pos = p.pos
 
 
 # The hull pushes people in the water aside, and its edge can be grabbed. l is boat-local, at the surface.
