@@ -374,6 +374,10 @@ func a_whale_lands_on_it() -> void:
 			worst[1] = maxf(worst[1], boat.linear_velocity.length())
 			return false)
 		check(worst[0] > 80.0 and worst[1] < 15.0, "a whale rolls the %s over: %.0f degrees, %.1f m/s" % [boat.spec.name, worst[0], worst[1]])
+		check(holes(boat) > 0.0, "and stoves her in")
+		# It comes down between the ketch's masts.
+		var gone := Array(boat.downed).count(1)
+		check((gone == 0) == (kind == Fleet.KETCH), "and takes the masts it lands on, %d of the %s's" % [gone, boat.spec.name])
 		whale.free()
 
 

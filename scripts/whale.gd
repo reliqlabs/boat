@@ -116,6 +116,8 @@ func _physics_process(dt: float) -> void:
 	foam(before)
 	if multiplayer.is_server():
 		solid.disabled = t < 0.2 or t > AIR + 0.45
+		if not solid.disabled:
+			snap()
 		if t > AIR - 0.6 and t < AIR + 0.4:
 			fling()
 
@@ -141,6 +143,19 @@ func watch() -> void:
 	var across := b.global_rotation.y + (PI / 2.0 if rng.randf() < 0.5 else -PI / 2.0) + rng.randf_range(-0.4, 0.4)
 	var wide := Vector3.ZERO if rng.randf() < ON_TARGET else Vector3.RIGHT.rotated(Vector3.UP, rng.randf() * TAU) * rng.randf_range(14.0, 30.0)
 	breach.rpc(ambush(b, across) + wide, across)
+
+
+# It takes along any mast in its way.
+func snap() -> void:
+	var nose := to_global(NOSE)
+	var tail := to_global(TAIL)
+	for b: Boat in Boat.fleet:
+		for m in b.downed.size():
+			var mast: Vector2 = b.spec.masts[m]
+			var met := Geometry3D.get_closest_points_between_segments(nose, tail,
+				b.to_global(Vector3(0, b.deck.gunwale_y, mast.x)), b.to_global(Vector3(0, mast.y, mast.x)))
+			if not b.downed[m] and met[0].distance_to(met[1]) < GIRTH:
+				b.damage.fell(m)
 
 
 # Whoever it lands on or beside goes flying.
