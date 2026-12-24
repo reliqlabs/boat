@@ -43,7 +43,7 @@ func action() -> void:
 			face(mate, start if whale.t < 0.35 else whale.global_position)
 		if i == IMPACT:
 			assert(is_equal_approx(whale.t, Whale.AIR))
-			assert(whale.flung.size() >= 2 and whale.global_position.distance_to(b.global_position) < 2.0)
+			assert(b.downed[0] == 1 and mate.limp and lookout.limp and whale.global_position.distance_to(b.global_position) < 2.0)
 			shake(0.045)
 		if i == 168:
 			b.release_station("tiller")
@@ -59,4 +59,3 @@ func action() -> void:
 			assert(b.global_basis.y.y < -0.5)
 		await get_tree().physics_frame
 	assert(b.global_basis.y.y < -0.5)
-	assert(b.downed.count(1) == 0 and b.parted.count(0) == b.parted.size())
