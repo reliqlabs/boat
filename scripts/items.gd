@@ -399,14 +399,18 @@ static func build(parent: Node, kind: int, kg: float) -> Node3D:
 			b.lay(Vector3(0.045, 0.045, 0.8), Vector3(0, 0.02, -0.1), Color(0.35, 0.22, 0.12))
 			b.lay(Vector3(0.03, 0.03, 0.9), Vector3(0, 0.03, -0.9), Color(0.48, 0.34, 0.18))
 			b.lay(Vector3(0.08, 0.09, 0.09), Vector3(0, -0.03, 0.1), Color(0.3, 0.3, 0.32))
-		BUCKET when bluesky:
-			lay_bluesky(b)
 		BUCKET:
-			var tin := Color(0.47, 0.49, 0.52)
-			for turn in 4:
+			var skin := Color(0.06, 0.38, 0.86) if bluesky else Color(0.47, 0.49, 0.52)
+			for turn: int in [0, 1, 3] if bluesky else [0, 1, 2, 3]:
 				var facing := Basis(Vector3.UP, turn * PI / 2.0)
-				b.lay(Vector3(0.27, 0.26, 0.025), facing * Vector3(0, 0.13, 0.13), tin, facing)
-			b.lay(Vector3(0.25, 0.02, 0.25), Vector3(0, 0.02, 0), tin.darkened(0.3))
+				b.lay(Vector3(0.27, 0.26, 0.025), facing * Vector3(0, 0.13, 0.13), skin, facing)
+			b.lay(Vector3(0.25, 0.02, 0.25), Vector3(0, 0.02, 0), skin.darkened(0.3))
+			if bluesky:  # a spout where the fourth wall was
+				b.lay(Vector3(0.27, 0.18, 0.025), Vector3(0, 0.09, -0.13), skin)
+				b.lay(Vector3(0.15, 0.025, 0.13), Vector3(0, 0.18, -0.18), skin.lightened(0.18))
+				for side: float in [-1.0, 1.0]:
+					b.lay(Vector3(0.07, 0.09, 0.025), Vector3(side * 0.1, 0.215, -0.13), skin)
+					b.lay(Vector3(0.025, 0.09, 0.13), Vector3(side * 0.075, 0.215, -0.18), skin.lightened(0.18))
 		LANTERN:
 			for y in [0.025, 0.275]:
 				b.lay(Vector3(0.17, 0.05, 0.17), Vector3(0, y, 0), Color(0.15, 0.15, 0.15))
@@ -428,29 +432,6 @@ static func build(parent: Node, kind: int, kg: float) -> Node3D:
 			b.lay(Vector3(0.05, 0.05, 0.16) * long, Vector3(-0.36, 0.14, 0) * long, Color(0.05, 0.05, 0.05), Basis.IDENTITY, 0.0)
 	b.build(node)
 	return node
-
-
-# The one from multipail.com: a flat edge to sweep into, a spout across from it, marks up the side.
-static func lay_bluesky(b: Blocks) -> void:
-	var blue := Color(0.06, 0.38, 0.86)
-	var wire := Color(0.6, 0.62, 0.65)
-	for strip: Vector3 in [Vector3(0.28, 0.19, 0.025), Vector3(0.18, 0.04, -0.09), Vector3(0.08, 0.03, -0.125)]:
-		b.lay(Vector3(strip.x, 0.02, strip.y), Vector3(0, 0.02, strip.z), blue.darkened(0.35), Basis.IDENTITY, 0.0)
-	# [middle of a wall, its width, the way it faces]
-	for wall: Array in [[Vector2(0, 0.12), 0.3, 0.0], [Vector2(-0.14, 0.03), 0.18, PI / 2.0], [Vector2(0.14, 0.03), 0.18, PI / 2.0],
-			[Vector2(-0.075, -0.12), 0.21, PI / 5.0], [Vector2(0.075, -0.12), 0.21, -PI / 5.0]]:
-		var facing := Basis(Vector3.UP, wall[2])
-		b.lay(Vector3(wall[1], 0.3, 0.02), Vector3(wall[0].x, 0.16, wall[0].y), blue, facing, 0.0)
-		for rim: Vector2 in [Vector2(0.305, 0.045), Vector2(0.24, 0.035)]:
-			b.lay(Vector3(wall[1] + 0.025, 0.02, rim.y), Vector3(wall[0].x, rim.x, wall[0].y), blue.lightened(0.18), facing, 0.0)
-	for i in 5:
-		b.lay(Vector3(0.004, 0.006, 0.05 if i % 2 else 0.03), Vector3(0.152, 0.06 + 0.035 * i, 0.07), Color.WHITE, Basis.IDENTITY, 0.0)
-	for side: float in [-1.0, 1.0]:
-		var bend: Array[Vector3] = [Vector3(side * 0.17, 0.22, 0.03), Vector3(side * 0.17, 0.13, -0.12), Vector3(side * 0.06, 0.1, -0.23)]
-		for i in 2:
-			var run := bend[i + 1] - bend[i]
-			b.lay(Vector3(0.01, 0.01, run.length()), bend[i] + run / 2.0, wire, Basis.looking_at(run), 0.0)
-	b.lay(Vector3(0.12, 0.03, 0.03), Vector3(0, 0.1, -0.23), Color(0.95, 0.95, 0.93), Basis.IDENTITY, 0.0)
 
 
 # A swinging lantern, hung from where its hand or hook is now.
