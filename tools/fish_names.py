@@ -28,7 +28,15 @@ AGENT = {"User-Agent": "boat-fish-names/1.0 (https://github.com/reliqlabs/boat)"
 FISH = ("Actinopterygii", "Chondrichthyes", "Cephalaspidomorphi", "Myxini", "Dipnoi", "Coelacanthi")
 # Old names for fish hold slurs, and a splice could make a new one.
 FOUL = re.compile(r"nigger|negr[oa]\b|\bjew(fish)?\b|squaw|kaff?ir|caff?(er|r)|hottentot|cooli|chinam|gyps|darkie|"
-                  r"mongol|savage|bastard|cripple|\babo\b|\bdick|cunt|\bshit|\brape|\bcum|\btit|\bfag|\bpoo[fp]")
+                  r"mongol|savage|bastard|cripple|\babo\b|\bdick|cunt|\bshit|\brape|\bcum|\btit|\bfag|\bpoo[fp]|mulatt")
+# In a real name, one of these gives way to any word of ODD, dull things that only sound rude. Drawn by lot: a fixed
+# partner would come to stand for the slur. Look up a new word's other meanings before adding it.
+INSULT = re.compile(r"\b(jew|squaw|coolie|hottentot|nigger|chinaman|darkie|mulatto|bastard|shitty|dick)(?=(fish)?\b)")
+ODD = ("baggywrinkle", "binnacle", "blunderbuss", "bumbershoot", "crumhorn", "firkin", "flummery", "futtock", "garboard",
+       "grommet", "gusset", "kerfuffle", "nurdle", "parbuckle", "sackbut", "scupper", "scuttlebutt", "spurtle", "syllabub",
+       "widdershins")
+# Beside one of these, even a dull word reads as an insult to somebody.
+PEOPLE = re.compile(r"(an|ese|[^f]ish)\b|\b(arab|creole|dutch|french|greek|malay|maori|thai|zulu|black|brown|red|white|yellow)\b")
 ENDINGS = (("us", "a", "um"), ("is", "is", "e"))  # of an adjective, by gender
 
 
@@ -128,12 +136,15 @@ def breed(fish, rng):
     rows = []
     for name in sorted(fish):
         for common in sorted(fish[name]):
+            common = INSULT.sub(lambda _: rng.choice(ODD), common)
             words = common.split()
             if re.fullmatch(r"[a-z' -]+", common) and 2 <= len(words) <= 3 and not FOUL.search(common + " " + name):
                 rows.append((words[:-1], words[-1], *name.split()))
     heads = collections.Counter(head for _, head, _, _ in rows)
     traits = collections.Counter(w for words, _, _, _ in rows for w in words)
-    rows = [r for r in rows if heads[r[1]] >= 5 and all(traits[w] >= 2 for w in r[0]) and genders[r[2]]]
+    odd = {w + end for w in ODD for end in ("", "fish")}
+    rows = [r for r in rows if (heads[r[1]] >= 5 or r[1] in odd) and all(traits[w] >= 2 or w in odd for w in r[0])
+            and genders[r[2]]]
     cut_word = seams(set(heads) | {w for w in traits if w.isalpha()}, 4)
     head_fronts = sorted({cut_word[h][0] for _, h, _, _ in rows if h in cut_word})
     trait_fronts = sorted({cut_word[w][0] for r in rows for w in r[0] if w in cut_word})
@@ -159,8 +170,9 @@ def breed(fish, rng):
         latin = f"{front}{back} {epithet}"
 
         parts = words + [head]
+        slight = odd & set(parts) and PEOPLE.search(common)
         echo = any(a != b and a[:4] in b for a in parts for b in parts) or len(set(parts)) < len(parts)
-        if (common in known or front + back in genera or common in made or echo or len(front + back) > 16
+        if (common in known or front + back in genera or common in made or echo or slight or len(front + back) > 16
                 or len(common) > 28 or len(latin) > 32 or FOUL.search(common + " " + latin)):
             continue
         made[common] = latin
